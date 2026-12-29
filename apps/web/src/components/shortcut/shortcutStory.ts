@@ -1,5 +1,10 @@
-import { type ShortcutApiError, type ShortcutClient, toShortcutApiError } from "./shortcutApi";
-import type { ShortcutComment, ShortcutStory, ShortcutStorySlim } from "./shortcutTypes";
+import { ShortcutApiError, type ShortcutClient, toShortcutApiError } from "./shortcutApi";
+import type {
+  ShortcutComment,
+  ShortcutStory,
+  ShortcutStorySlim,
+  StoryPatch,
+} from "./shortcutTypes";
 
 export interface StorySnapshot {
   readonly story: ShortcutStory | null;
@@ -8,11 +13,20 @@ export interface StorySnapshot {
   readonly isLoadingOlder: boolean;
   readonly error: ShortcutApiError | null;
   readonly hasOlderComments: boolean;
+  /** A change is on its way to Shortcut. */
+  readonly pending: boolean;
 }
 
 function withoutRepeats(comments: ReadonlyArray<ShortcutComment>) {
   const seen = new Set<unknown>();
   return comments.filter(({ id }) => !seen.has(id) && seen.add(id));
+}
+
+function difference<Id>(held: ReadonlyArray<Id>, next: ReadonlyArray<Id>) {
+  return {
+    add: next.filter((id) => !held.includes(id)),
+    remove: held.filter((id) => !next.includes(id)),
+  };
 }
 
 /** One story and its comments, newest first. */
@@ -41,6 +55,7 @@ export function createStoryStore({
     isLoadingOlder: false,
     error: null,
     hasOlderComments: false,
+    pending: false,
   };
 
   const publish = (change: Partial<StorySnapshot>) => {
@@ -84,6 +99,68 @@ export function createStoryStore({
     }
   }
 
+  /** Rejects with a `ShortcutApiError` when Shortcut refuses; the shown story stays as it was. */
+  async function write(send: () => Promise<ShortcutStory | null>): Promise<void> {
+    publish({ pending: true });
+    try {
+      const story = await send();
+      if (story !== null) {
+        publish({ story });
+        onChange(story);
+      }
+    } catch (cause) {
+      throw toShortcutApiError(cause);
+    } finally {
+      publish({ pending: false });
+    }
+    await refresh();
+  }
+  const update = (patch: StoryPatch) => write(() => client.updateStory(id, patch));
+
+  async function comment(text: string): Promise<void> {
+    const trimmed = text.trim();
+    if (!trimmed) throw new ShortcutApiError({ kind: "invalid" });
+    await write(async () => {
+      await client.createComment(id, trimmed);
+      return null;
+    });
+  }
+
+  async function rename(name: string): Promise<void> {
+    const trimmed = name.trim();
+    if (!trimmed) throw new ShortcutApiError({ kind: "invalid" });
+    if (trimmed !== snapshot.story?.name) await update({ name: trimmed });
+  }
+
+  async function setDescription(description: string): Promise<void> {
+    if (description !== (snapshot.story?.description ?? "")) await update({ description });
+  }
+
+  async function setState(workflowStateId: number): Promise<void> {
+    if (workflowStateId !== snapshot.story?.workflow_state?.id)
+      await update({ workflow_state_id: workflowStateId });
+  }
+
+  async function setLabels(next: ReadonlyArray<number>): Promise<void> {
+    const held = (snapshot.story?.labels?.entities ?? []).map((label) => label.id);
+    const { add, remove } = difference(held, next);
+    if (add.length + remove.length === 0) return;
+    await update({
+      ...(add.length > 0 ? { label_ids_add: add } : {}),
+      ...(remove.length > 0 ? { label_ids_remove: remove } : {}),
+    });
+  }
+
+  async function setOwners(next: ReadonlyArray<string>): Promise<void> {
+    const held = (snapshot.story?.owners?.entities ?? []).map((owner) => owner.id);
+    const { add, remove } = difference(held, next);
+    if (add.length + remove.length === 0) return;
+    await update({
+      ...(add.length > 0 ? { owner_ids_add: add } : {}),
+      ...(remove.length > 0 ? { owner_ids_remove: remove } : {}),
+    });
+  }
+
   return {
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) {
@@ -92,6 +169,12 @@ export function createStoryStore({
     },
     refresh,
     loadOlderComments,
+    comment,
+    rename,
+    setDescription,
+    setState,
+    setLabels,
+    setOwners,
   };
 }
 export type StoryStore = ReturnType<typeof createStoryStore>;

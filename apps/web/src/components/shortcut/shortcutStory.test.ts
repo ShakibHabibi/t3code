@@ -60,7 +60,7 @@ beforeEach(async () => {
         return created;
       },
       updateStory: async (_id, patch) => {
-        await answer(null);
+        if (failure) throw failure;
         sent.push(patch);
         server.story = {
           ...server.story,
@@ -96,5 +96,63 @@ describe("reading", () => {
     await store.refresh();
     expect(commentIds()).toEqual([6, 5, 4, 3, 2, 1]);
     expect(store.getSnapshot().hasOlderComments).toBe(false);
+  });
+});
+
+describe("writing", () => {
+  it("sends only the difference for labels and owners", async () => {
+    await store.setLabels([2, 3]);
+    await store.setOwners(["u-2"]);
+    expect(sent).toEqual([
+      { label_ids_add: [3], label_ids_remove: [1] },
+      { owner_ids_add: ["u-2"], owner_ids_remove: ["u-1"] },
+    ]);
+  });
+  it("sends nothing when nothing changed", async () => {
+    await store.setLabels([2, 1]);
+    await store.setOwners(["u-1"]);
+    await store.rename("  Fix login ");
+    await store.setState(11);
+    await store.setDescription("");
+    expect(sent).toEqual([]);
+  });
+  it("shows the server's story after a change, in the pane and in the list", async () => {
+    listed = [];
+    await store.rename("Fix sign-in");
+    expect(sent).toEqual([{ name: "Fix sign-in" }]);
+    expect(store.getSnapshot()).toMatchObject({ pending: false, story: { name: "Fix sign-in" } });
+    expect(listed.at(-1)).toMatchObject({ name: "Fix sign-in" });
+  });
+  it("keeps the real state when a state change fails", async () => {
+    failure = new ShortcutApiError({ kind: "forbidden" });
+    await expect(store.setState(99)).rejects.toMatchObject({ kind: "forbidden" });
+    expect(store.getSnapshot()).toMatchObject({
+      pending: false,
+      story: { workflow_state: { name: "In Development" } },
+    });
+  });
+  it("counts a change as saved even when the read after it fails", async () => {
+    const saving = store.setDescription("New text");
+    failure = new ShortcutApiError({ kind: "network" });
+    // The update was already sent; only the read that follows it sees the failure.
+    await saving;
+    expect(sent).toEqual([{ description: "New text" }]);
+    expect(store.getSnapshot()).toMatchObject({
+      story: { description: "New text" },
+      error: { kind: "network" },
+    });
+  });
+  it("posts a trimmed comment and shows it", async () => {
+    await store.comment("  Looks good ");
+    expect(posted).toEqual(["Looks good"]);
+    expect(commentIds()).toEqual([9, 3, 2]);
+  });
+  it("rejects an empty comment without a request", async () => {
+    await expect(store.comment("   ")).rejects.toMatchObject({ kind: "invalid" });
+    expect(posted).toEqual([]);
+  });
+  it("refuses an empty title", async () => {
+    await expect(store.rename("  ")).rejects.toMatchObject({ kind: "invalid" });
+    expect(sent).toEqual([]);
   });
 });
