@@ -124,6 +124,8 @@ export function createEngine(rpc: Rpc) {
     (await rpc.call("orchestration.getThreadProjection", { threadId })) as WireProjection;
 
   return {
+    onClose: rpc.onClose,
+
     watchShell(onChange: (threads: ShellThread[]) => void): () => void {
       const threads = new Map<string, WireThread>();
       let cancel = () => {};

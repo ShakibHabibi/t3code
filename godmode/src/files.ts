@@ -32,6 +32,7 @@ export interface GodModeStatus {
 const CONFIG_POLL_MS = 2000;
 const LOG_LIMIT_BYTES = 512 * 1024;
 const PROMPT_LIMIT = 2000;
+const HEARTBEAT_MS = 10_000;
 const STALE_HEARTBEAT_MS = 30_000;
 const BAD_CONFIG = "config.json is not valid. The last good settings stay in use.";
 
@@ -56,7 +57,7 @@ export function openStore(dir: string) {
   const listeners: (() => void)[] = [];
   let config = DEFAULT_CONFIG;
   let configStamp = "missing";
-  let locked = false;
+  let heartbeat: NodeJS.Timeout | null = null;
   let status: Partial<GodModeStatus> = { pid: process.pid };
 
   const writeStatus = (change: Partial<GodModeStatus>) => {
@@ -120,15 +121,17 @@ export function openStore(dir: string) {
       } catch {
         // No readable status file means that no watcher holds the lock.
       }
-      locked = true;
-      const now = new Date().toISOString();
-      writeStatus({ startedAt: now, heartbeatAt: now });
+      const beat = () => writeStatus({ heartbeatAt: new Date().toISOString() });
+      heartbeat = setInterval(beat, HEARTBEAT_MS);
+      writeStatus({ startedAt: new Date().toISOString() });
+      beat();
       return true;
     },
     close(): void {
       clearInterval(poll);
-      if (!locked) return;
-      locked = false;
+      if (heartbeat === null) return;
+      clearInterval(heartbeat);
+      heartbeat = null;
       writeStatus({ connected: false, heartbeatAt: new Date(0).toISOString() });
     },
   };

@@ -128,3 +128,10 @@ it("holds the lock until it closes", () => {
   expect(other.lock()).toBe(true);
   other.close();
 });
+it("keeps the heartbeat fresh for as long as it holds the lock, connected or not", () => {
+  store.lock();
+  store.status({ heartbeatAt: ago(60_000) });
+  vi.advanceTimersByTime(10_000);
+  const { heartbeatAt } = JSON.parse(read("status.json"));
+  expect(Date.now() - Date.parse(heartbeatAt)).toBeLessThan(5000);
+});
