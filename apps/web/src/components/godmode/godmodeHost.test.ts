@@ -180,6 +180,13 @@ it("treats a heartbeat older than 30 seconds as not running, and keeps its error
   put("status.json", status({ heartbeatAt, lastError: "protocol" }));
   expect(await host.check()).toMatchObject({ running: null, lastError: "protocol" });
 });
+it("says when the watcher stopped because it was idle, until it runs again", async () => {
+  const idleStoppedAt = "2026-12-28T23:00:00.000Z";
+  put("status.json", status({ heartbeatAt: at(0), connected: false, idleStoppedAt }));
+  expect(await host.readStatus()).toMatchObject({ running: null, idleStoppedAt });
+  put("status.json", status({}));
+  expect(await host.readStatus()).toMatchObject({ idleStoppedAt: null });
+});
 it("runs nothing on a machine it does not support", async () => {
   host = createGodmodeHost({ ...deps, supported: false });
   expect((await host.check()).supported).toBe(false);

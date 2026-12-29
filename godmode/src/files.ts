@@ -27,6 +27,8 @@ export interface GodModeStatus {
   version: string;
   connected: boolean;
   lastError?: string | undefined;
+  /** Set when the watcher stopped because it had nothing to do. */
+  idleStoppedAt?: string;
 }
 
 const CONFIG_POLL_MS = 2000;

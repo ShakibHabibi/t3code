@@ -13,6 +13,8 @@ export interface ShellThread {
   projectId: string;
   title: string;
   tags: string[];
+  /** False while it waits for the user, because that can take for ever. */
+  working: boolean;
   pending: { id: string; kind: string; userOnly: boolean } | null;
 }
 export interface PendingRequest {
@@ -38,7 +40,17 @@ interface WireThread {
   projectId: string;
   title: string;
   tags?: string[];
-  pendingRuntimeRequest: { id: string; kind: string; userOnly?: boolean } | null;
+  pendingRuntimeRequest: {
+    id: string;
+    kind: string;
+    userOnly?: boolean;
+    blocking?: boolean;
+  } | null;
+  status?: string;
+  /** Leaves out a run that Stop holds in the queue. Older engines do not send it. */
+  activityRunStatus?: string | null;
+  pendingBackgroundTasks?: { kind: string; awaited?: boolean; needsUserAction?: boolean }[];
+  limitRecovery?: { autoResume: boolean } | null;
 }
 interface WireProject {
   id: string;
@@ -149,11 +161,28 @@ export async function issueToken(
   throw new Error("Could not read the answer of `t3 auth session issue`.");
 }
 
+const ACTIVE_RUN = new Set(["preparing", "starting", "running", "waiting"]);
+
+function isWorking(thread: WireThread): boolean {
+  const pending = thread.pendingRuntimeRequest;
+  if (pending && pending.blocking !== false) return false;
+  const run = thread.activityRunStatus === undefined ? thread.status : thread.activityRunStatus;
+  return (
+    ACTIVE_RUN.has(run ?? "") ||
+    thread.limitRecovery?.autoResume === true ||
+    // Any other task can be a dev server that the agent left on.
+    (thread.pendingBackgroundTasks ?? []).some(
+      (task) => (task.kind === "subagent" || task.awaited) && !task.needsUserAction,
+    )
+  );
+}
+
 const toShellThread = (thread: WireThread): ShellThread => ({
   id: thread.id,
   projectId: thread.projectId,
   title: thread.title,
   tags: thread.tags ?? [],
+  working: isWorking(thread),
   pending: thread.pendingRuntimeRequest && {
     id: thread.pendingRuntimeRequest.id,
     kind: thread.pendingRuntimeRequest.kind,

@@ -71,6 +71,8 @@ export interface HostState {
   readonly installed: string | null;
   readonly running: GodModeStatus | null;
   readonly lastError: string | null;
+  /** When the watcher stopped by itself. Null while it runs, and after a stop by hand. */
+  readonly idleStoppedAt: string | null;
 }
 
 export interface GodmodeHostDeps {
@@ -173,7 +175,11 @@ export function createGodmodeHost(deps: GodmodeHostDeps) {
     const status = text === null ? null : parseStatus(text);
     const isFresh =
       status !== null && deps.now() - Date.parse(status.heartbeatAt) < STALE_HEARTBEAT_MS;
-    return { running: isFresh ? status : null, lastError: status?.lastError ?? null };
+    return {
+      running: isFresh ? status : null,
+      lastError: status?.lastError ?? null,
+      idleStoppedAt: isFresh ? null : (status?.idleStoppedAt ?? null),
+    };
   };
   const waitFor = async (isDone: (running: GodModeStatus | null) => boolean) => {
     const until = deps.now() + START_WAIT_MS;
@@ -223,6 +229,7 @@ export function createGodmodeHost(deps: GodmodeHostDeps) {
           installed: null,
           running: null,
           lastError: null,
+          idleStoppedAt: null,
         };
       const [output, status] = await Promise.all([run(CHECK_COMMAND, "read-failed"), readStatus()]);
       const valueOf = (name: string) => new RegExp(`^${name}=(.+)$`, "m").exec(output)?.[1] ?? null;

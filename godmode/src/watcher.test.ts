@@ -1,4 +1,4 @@
-import { beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_CONFIG, type GodModeConfig } from "./config.ts";
 import type { PendingRequest, Response, ShellThread } from "./engine.ts";
 import type { GodModeLogLine, GodModeStatus } from "./files.ts";
@@ -43,7 +43,7 @@ const engine: WatchedEngine = {
   judgeResult: async () => ({ status: "completed", output: null }),
   deleteThread: async () => {},
 };
-const run = () => {
+const run = (idleMinutes = 30) => {
   running = runWatcher({
     store: {
       config: () => current,
@@ -56,6 +56,7 @@ const run = () => {
       judgeCalls.push(input);
       return judgement();
     },
+    idleMinutes,
     now: () => new Date("2026-12-29T00:00:00Z"),
     sleep: (ms) => {
       sleeps.push(ms);
@@ -100,6 +101,7 @@ const thread = (id: string, requests: PendingRequest[], extra: Partial<ShellThre
   projectId: "p",
   title: id,
   tags: [],
+  working: false,
   pending: requests[0]
     ? { id: requests[0].requestId, kind: requests[0].kind, userOnly: false }
     : null,
@@ -121,6 +123,7 @@ const verdict = (v: Judgement["verdict"], reason: string) => {
 const command = (extra: Partial<PendingRequest> = {}) =>
   thread("t1", [pending("r1", "command", extra)]);
 
+afterEach(() => void vi.useRealTimers());
 beforeEach(() => {
   current = DEFAULT_CONFIG;
   configListeners = [];
@@ -363,4 +366,56 @@ it("stops with a clear error on a protocol mismatch", async () => {
   connectAnswers = [() => Promise.reject(new ProtocolMismatchError())];
   await expect(run()).rejects.toThrow(/protocol/i);
   expect(lastStatus.lastError).toMatch(/protocol/i);
+});
+
+const MINUTE = 60_000;
+const runIdle = async (idleMinutes = 30) => {
+  vi.useFakeTimers();
+  let stopped = false;
+  void run(idleMinutes).then(() => (stopped = true));
+  await settle();
+  return async (minutes: number) => {
+    await vi.advanceTimersByTimeAsync(minutes * MINUTE);
+    return stopped;
+  };
+};
+it("stops after 30 minutes in which no God mode thread worked, and says so", async () => {
+  current = on();
+  threads = [thread("t1", []), thread("t2", [], { working: true })];
+  const after = await runIdle();
+  expect(await after(29)).toBe(false);
+  expect(await after(1)).toBe(true);
+  expect(lastStatus).toMatchObject({
+    idleStoppedAt: "2026-12-29T00:00:00.000Z",
+    lastError: undefined,
+  });
+});
+it("runs as long as a God mode thread works, and 30 minutes more", async () => {
+  current = on();
+  threads = [thread("t1", [], { working: true })];
+  const after = await runIdle();
+  expect(await after(600)).toBe(false);
+  await shell([thread("t1", [])]);
+  expect(await after(29)).toBe(false);
+  expect(await after(1)).toBe(true);
+});
+it("starts the 30 minutes again when the settings change", async () => {
+  const after = await runIdle();
+  await after(29);
+  await config(on());
+  expect(await after(29)).toBe(false);
+  expect(await after(1)).toBe(true);
+});
+it("stops when the engine is gone for 30 minutes, whatever its threads did before", async () => {
+  current = on();
+  threads = [thread("t1", [], { working: true })];
+  const after = await runIdle();
+  connectAnswers = Array.from({ length: 9 }, () => () => Promise.reject(new Error("down")));
+  drop();
+  expect(await after(29)).toBe(false);
+  expect(await after(1)).toBe(true);
+});
+it("never stops by itself with 0 idle minutes", async () => {
+  const after = await runIdle(0);
+  expect(await after(600)).toBe(false);
 });

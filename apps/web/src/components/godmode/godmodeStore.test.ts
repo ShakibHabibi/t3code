@@ -1,8 +1,15 @@
+import * as DateTime from "effect/DateTime";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 import { DEFAULT_CONFIG, setThread, type GodModeConfig, type GodModeStatus } from "./godmodeConfig";
 import { GodmodeHostError, type GodmodeHost, type HostState } from "./godmodeHost";
-import { createGodmodeStore, GENERAL_CRITERIA, threadState, viewOf } from "./godmodeStore";
+import {
+  createGodmodeStore,
+  GENERAL_CRITERIA,
+  threadNeedsWatcher,
+  threadState,
+  viewOf,
+} from "./godmodeStore";
 
 const settle = async () => {
   for (let i = 0; i < 30; i++) await Promise.resolve();
@@ -20,10 +27,12 @@ const machine: HostState = {
   installed: "0.1.0",
   running,
   lastError: null,
+  idleStoppedAt: null,
 };
 const failure = (reason: GodmodeHostError["reason"]) => () =>
   Promise.reject(new GodmodeHostError({ reason }));
 
+let needing: Set<string>;
 let saved: GodModeConfig;
 let host: GodmodeHost;
 let store: ReturnType<typeof createGodmodeStore>;
@@ -34,7 +43,7 @@ beforeEach(() => {
   saved = DEFAULT_CONFIG;
   host = {
     check: async () => machine,
-    readStatus: async () => ({ running, lastError: null }),
+    readStatus: async () => ({ running, lastError: null, idleStoppedAt: null }),
     readConfig: async () => saved,
     updateConfig: async (change) => (saved = change(saved)),
     readLog: async () => [],
@@ -42,7 +51,8 @@ beforeEach(() => {
     start: async () => {},
     stop: async () => {},
   };
-  store = createGodmodeStore(host);
+  needing = new Set();
+  store = createGodmodeStore(host, (threadId) => needing.has(threadId));
 });
 
 it("loads once when the first component looks at it", async () => {
@@ -185,10 +195,14 @@ it("says how a thread stands, and never guesses", async () => {
   expect(state()).toBe("off");
   await store.change(on("t1"));
   expect(state()).toBe("on");
-  host.readStatus = async () => ({ running: { ...running, connected: false }, lastError: null });
+  host.readStatus = async () => ({
+    running: { ...running, connected: false },
+    lastError: null,
+    idleStoppedAt: null,
+  });
   await store.refresh();
   expect(state()).toBe("not-connected");
-  host.readStatus = async () => ({ running: null, lastError: null });
+  host.readStatus = async () => ({ running: null, lastError: null, idleStoppedAt: null });
   await store.refresh();
   expect(state()).toBe("not-running");
 });
@@ -218,4 +232,82 @@ it("reads nothing before the machine is connected, and trusts nothing after it i
   stop();
   expect(viewOf(store.getSnapshot(), false).problem).toBe("disconnected");
   expect(threadState(viewOf(store.getSnapshot(), false), "t1")).toBe("unknown");
+});
+
+const goIdle = () => {
+  let starts = 0;
+  let current: Pick<HostState, "running" | "lastError" | "idleStoppedAt"> = {
+    running: null,
+    lastError: null,
+    idleStoppedAt: "2026-12-29T00:00:00.000Z",
+  };
+  host.readStatus = async () => current;
+  host.check = async () => ({ ...machine, ...current });
+  host.start = async () => {
+    starts += 1;
+    current = { running, lastError: null, idleStoppedAt: null };
+  };
+  return () => starts;
+};
+it("starts an idle watcher again when a God mode thread needs it, and not before", async () => {
+  saved = on("t1")(saved);
+  const starts = goIdle();
+  needing.add("t2");
+  await store.refresh();
+  expect(starts()).toBe(0);
+  expect(threadState(store.getSnapshot(), "t1")).toBe("idle");
+  needing.add("t1");
+  await store.refresh();
+  await settle();
+  expect(starts()).toBe(1);
+  expect(threadState(store.getSnapshot(), "t1")).toBe("on");
+});
+it("starts an idle watcher again when God mode is switched on, and not when it is switched off", async () => {
+  const starts = goIdle();
+  saved = on("t1")(saved);
+  await store.refresh();
+  await store.setEnabled("t1", false);
+  await settle();
+  expect(starts()).toBe(0);
+  await store.setEnabled("t1", true);
+  await settle();
+  expect(starts()).toBe(1);
+});
+it("does not start a watcher that was stopped by hand", async () => {
+  saved = on("t1")(saved);
+  const starts = goIdle();
+  host.readStatus = async () => ({ running: null, lastError: null, idleStoppedAt: null });
+  needing.add("t1");
+  await store.refresh();
+  await settle();
+  expect(starts()).toBe(0);
+});
+it("tries to start an idle watcher once, then leaves it to the user", async () => {
+  saved = on("t1")(saved);
+  goIdle();
+  let tries = 0;
+  host.start = () => (tries++, failure("start-failed")());
+  needing.add("t1");
+  for (let i = 0; i < 3; i++) {
+    await store.refresh();
+    await settle();
+  }
+  expect(tries).toBe(1);
+  expect(threadState(store.getSnapshot(), "t1")).toBe("not-running");
+});
+
+it.each([
+  [true, "came after the stop", "2026-12-29T00:00:01Z"],
+  [false, "was left for the user before it", "2026-12-28T23:00:00Z"],
+])("says needed=%s for a prompt that %s", (needed, _case, createdAt) => {
+  const pendingRuntimeRequest = {
+    id: "r1",
+    kind: "command",
+    createdAt: DateTime.makeUnsafe(createdAt),
+  } as const;
+  const thread = {
+    hasPendingApprovals: true,
+    source: { pendingRuntimeRequest },
+  } as unknown as Parameters<typeof threadNeedsWatcher>[0];
+  expect(threadNeedsWatcher(thread, "2026-12-29T00:00:00.000Z")).toBe(needed);
 });

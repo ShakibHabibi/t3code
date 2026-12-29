@@ -24,7 +24,7 @@ Build God mode first. The frontend carries the program inside its own build, and
 1. In the desktop app, open **View > Use Custom Frontend...**.
 2. Paste the full path of `apps/web/dist` and choose **Trust and Use**.
 
-**View > Restore Bundled Frontend** goes back to stock T3 Code. A God mode watcher that runs keeps running, so stop it first if you do not want it.
+**View > Restore Bundled Frontend** goes back to stock T3 Code. A God mode watcher that runs stops when it has nothing to do. Stop it by hand first if you do not want to wait.
 
 A custom frontend runs with your desktop permissions. Use only code that you trust.
 
@@ -45,6 +45,17 @@ Images in a story are read without the browser cache, so the token in their addr
 3. Go back to the thread and switch God mode on. You can do that before you send its first message.
 
 The watcher works only while the engine runs. When the app itself started an engine over SSH, T3 stops that engine when you disconnect or quit. For night runs, run `t3 service install` on the machine.
+
+### When the watcher stops
+
+The watcher stops by itself after 30 minutes with nothing to do:
+
+- No thread with God mode on is working. A run, a subagent, a command that the agent waits for, and a resume after a usage limit all count as work. A prompt that was left for you does not.
+- Or the engine is gone, for example because you closed the app on your Mac.
+
+The app starts it again when you change a God mode setting, or when a thread with God mode on works. For that, the app must be connected to the machine and show a thread of it. If you start a run from your phone while the app is closed and the watcher is stopped, nothing is approved. A watcher that you stopped by hand stays stopped.
+
+A command that the agent leaves in the background without waiting for it does not count as work, because it can be a dev server.
 
 | Criteria                                 | What happens to a permission prompt                             |
 | ---------------------------------------- | --------------------------------------------------------------- |
@@ -70,7 +81,7 @@ When the watcher is stopped, loses its connection or meets an error, nothing is 
 
 ### Without the desktop app
 
-Copy `apps/web/public/godmode/t3-godmode.mjs` to the machine, write `~/.t3/godmode/config.json`, and run `node t3-godmode.mjs`. The watcher reads changes to the file within 2 seconds.
+Copy `apps/web/public/godmode/t3-godmode.mjs` to the machine, write `~/.t3/godmode/config.json`, and run `node t3-godmode.mjs`. Add `--idle-minutes 0` if it must never stop by itself. The watcher reads changes to the file within 2 seconds.
 
 ```json
 {
@@ -100,7 +111,7 @@ The thread id is the last part of the thread's address. `answerQuestions` in a t
 
 ### Start it again after a reboot
 
-The watcher does not start by itself. These are examples; change the paths.
+The watcher does not start by itself after a reboot. A service like these keeps it on all the time, because of `--idle-minutes 0`. These are examples; change the paths.
 
 On Linux, save this as `~/.config/systemd/user/t3-godmode.service` and run `systemctl --user enable --now t3-godmode`. Run `loginctl enable-linger` too, so that it runs while you are signed out. If the engine itself is a systemd service, always start the watcher this way: systemd stops everything that the engine started when the engine restarts.
 
@@ -110,7 +121,7 @@ Description=God mode watcher for T3 Code
 
 [Service]
 Environment=PATH=%h/.t3/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=/usr/bin/env node %h/.t3/godmode/t3-godmode.mjs
+ExecStart=/usr/bin/env node %h/.t3/godmode/t3-godmode.mjs --idle-minutes 0
 Restart=on-failure
 RestartSec=30
 
@@ -130,6 +141,8 @@ On a Mac, save this as `~/Library/LaunchAgents/local.t3-godmode.plist` and run `
   <array>
     <string>/opt/homebrew/bin/node</string>
     <string>/Users/YOU/.t3/godmode/t3-godmode.mjs</string>
+    <string>--idle-minutes</string>
+    <string>0</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict><key>PATH</key><string>/Users/YOU/.t3/bin:/opt/homebrew/bin:/usr/bin:/bin</string></dict>

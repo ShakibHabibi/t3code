@@ -208,7 +208,7 @@ function WatcherSection({ environmentId }: { readonly environmentId: Environment
   const gt = useGT();
   const errorText = useGodmodeErrorText();
   const showFailure = useGodmodeFailureToast();
-  const { machine, machineProblem, running, lastError, busy, connected, store } =
+  const { machine, machineProblem, running, lastError, idleStoppedAt, busy, connected, store } =
     useGodmode(environmentId);
   const act = async (action: GodmodeAction) => showFailure(await store.act(action));
 
@@ -236,6 +236,8 @@ function WatcherSection({ environmentId }: { readonly environmentId: Environment
     <T>Checking the machine…</T>
   ) : machine.installed === null ? (
     <T>Not installed</T>
+  ) : idleStoppedAt !== null ? (
+    <T>Stopped, because it had nothing to do. It starts when a God mode thread works.</T>
   ) : (
     <T>Stopped. Nothing is approved.</T>
   );
@@ -244,7 +246,7 @@ function WatcherSection({ environmentId }: { readonly environmentId: Environment
     <SettingsSection title={gt`Watcher`}>
       <SettingsRow
         title={gt`Watcher on this machine`}
-        description={gt`A small program beside the engine. It keeps working when this app is closed, as long as the engine runs. After a restart of the machine you must start it again.`}
+        description={gt`A small program beside the engine. It works on when this app is closed, as long as the engine runs. It stops after 30 minutes in which no God mode thread works, and this app starts it again when one does. After a restart of the machine you must start it yourself.`}
         status={
           <span role="status" className="grid gap-1">
             <span>{status}</span>

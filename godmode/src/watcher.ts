@@ -13,6 +13,8 @@ export interface WatcherDeps {
   store: Pick<Store, "config" | "onConfigChange" | "log" | "status">;
   connect(): Promise<WatchedEngine>;
   judge(engine: JudgeEngine, model: JudgeModel | null, input: JudgeInput): Promise<Judgement>;
+  /** How long it stays with nothing to do. 0 means for ever. */
+  idleMinutes: number;
   now(): Date;
   sleep(ms: number): Promise<void>;
 }
@@ -20,6 +22,7 @@ export interface WatcherDeps {
 const FIRST_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 60_000;
 const RESCAN_MS = 10_000;
+const IDLE_CHECK_MS = 10_000;
 const CARD_TRIES = 5;
 const CARD_WAIT_MS = 500;
 const RETRY_WAITS_MS = [2000, 10_000, 30_000];
@@ -42,13 +45,30 @@ const settingsFor = (config: GodModeConfig, threadId: string) =>
 const isCardMissing = (request: PendingRequest) =>
   request.kind === "user_input" ? !request.questions : !request.prompt;
 
+/** Resolves when there was nothing to do for `idleMinutes`. Then the process must end. */
 export async function runWatcher(deps: WatcherDeps): Promise<void> {
   const { store } = deps;
   /** Request id to the settings it was handled under. A change of settings opens it again. */
   const handled = new Map<string, string>();
   let backoff = FIRST_BACKOFF_MS;
   let scan = () => {};
-  store.onConfigChange(() => scan());
+  let isWorking = () => false;
+  // Counts checks and not time, because a computer that slept was not idle.
+  let idleChecks = 0;
+  store.onConfigChange(() => {
+    idleChecks = 0;
+    scan();
+  });
+  const idle = new Promise<void>((resolve) => {
+    if (deps.idleMinutes === 0) return;
+    const timer = setInterval(() => {
+      idleChecks = isWorking() ? 0 : idleChecks + 1;
+      if (idleChecks * IDLE_CHECK_MS < deps.idleMinutes * 60_000) return;
+      clearInterval(timer);
+      store.status({ idleStoppedAt: deps.now().toISOString(), lastError: undefined });
+      resolve();
+    }, IDLE_CHECK_MS);
+  });
 
   const watch = (engine: WatchedEngine) =>
     new Promise<string>((resolve) => {
@@ -173,11 +193,12 @@ export async function runWatcher(deps: WatcherDeps): Promise<void> {
         }
       };
 
+      const isEnabled = (threadId: string) => {
+        const { threads: settings } = store.config();
+        return Object.hasOwn(settings, threadId) && settings[threadId]!.enabled;
+      };
       const needsWork = (thread: (typeof threads)[number]) =>
-        thread.pending !== null &&
-        (thread.tags.includes(JUDGE_TAG) ||
-          (Object.hasOwn(store.config().threads, thread.id) &&
-            store.config().threads[thread.id]!.enabled));
+        thread.pending !== null && (thread.tags.includes(JUDGE_TAG) || isEnabled(thread.id));
       const isHandled = (threadId: string, requestId: string) =>
         handled.get(requestId) === settingsFor(store.config(), threadId);
 
@@ -204,6 +225,7 @@ export async function runWatcher(deps: WatcherDeps): Promise<void> {
         for (const thread of threads)
           if (needsWork(thread) && !isHandled(thread.id, thread.pending!.id)) void visit(thread.id);
       };
+      isWorking = () => threads.some((thread) => thread.working && isEnabled(thread.id));
       const rescan = setInterval(() => {
         // The shell shows one pending request per thread, so a second one can hide behind it.
         for (const thread of threads) if (needsWork(thread)) void visit(thread.id);
@@ -212,6 +234,7 @@ export async function runWatcher(deps: WatcherDeps): Promise<void> {
       engine.onClose((why) => {
         closed = true;
         scan = () => {};
+        isWorking = () => false;
         clearInterval(rescan);
         resolve(why);
       });
@@ -222,25 +245,28 @@ export async function runWatcher(deps: WatcherDeps): Promise<void> {
       });
     });
 
-  for (;;) {
-    let why: string;
-    try {
-      const engine = await deps.connect();
-      store.status({
-        connected: true,
-        lastError: undefined,
-      });
-      why = await watch(engine);
-    } catch (error) {
-      why = messageOf(error);
-      if (error instanceof ProtocolMismatchError) {
-        store.status({ connected: false, lastError: why });
-        throw error;
+  const keepConnected = async () => {
+    for (;;) {
+      let why: string;
+      try {
+        const engine = await deps.connect();
+        store.status({
+          connected: true,
+          lastError: undefined,
+        });
+        why = await watch(engine);
+      } catch (error) {
+        why = messageOf(error);
+        if (error instanceof ProtocolMismatchError) {
+          store.status({ connected: false, lastError: why });
+          throw error;
+        }
       }
+      store.status({ connected: false, lastError: why });
+      const pause = backoff;
+      backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
+      await deps.sleep(pause);
     }
-    store.status({ connected: false, lastError: why });
-    const pause = backoff;
-    backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
-    await deps.sleep(pause);
-  }
+  };
+  await Promise.race([keepConnected(), idle]);
 }

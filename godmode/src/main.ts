@@ -12,11 +12,21 @@ import { runWatcher } from "./watcher.ts";
 declare const GODMODE_VERSION: string;
 
 const { values } = parseArgs({
-  options: { dir: { type: "string" }, version: { type: "boolean" } },
+  options: {
+    dir: { type: "string" },
+    "idle-minutes": { type: "string", default: "30" },
+    version: { type: "boolean" },
+  },
 });
 if (values.version) {
   console.log(GODMODE_VERSION);
   process.exit(0);
+}
+
+const idleMinutes = Number(values["idle-minutes"]);
+if (!(idleMinutes >= 0)) {
+  console.error("--idle-minutes must be a number, and 0 means that the watcher never stops.");
+  process.exit(1);
 }
 
 const store = openStore(resolve(values.dir ?? join(homedir(), ".t3", "godmode")));
@@ -47,9 +57,13 @@ runWatcher({
     now: () => new Date(),
   }),
   judge,
+  idleMinutes,
   now: () => new Date(),
   sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
-}).catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error);
-  stop(1);
-});
+}).then(
+  () => stop(0),
+  (error: unknown) => {
+    console.error(error instanceof Error ? error.message : error);
+    stop(1);
+  },
+);

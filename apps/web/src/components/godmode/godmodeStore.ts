@@ -1,6 +1,10 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { isThreadRunWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as DateTime from "effect/DateTime";
 import { useEffect, useSyncExternalStore } from "react";
 
+import { readThreadShell } from "~/state/entities";
 import { useEnvironmentConnectedWithConfig } from "~/state/environments";
 
 import {
@@ -29,6 +33,7 @@ export interface GodmodeSnapshot {
   readonly config: GodModeConfig | null;
   readonly running: GodModeStatus | null;
   readonly lastError: string | null;
+  readonly idleStoppedAt: string | null;
   /** Null until `checkMachine` has worked. */
   readonly machine: HostState | null;
   readonly machineProblem: GodmodeHostError | null;
@@ -39,15 +44,21 @@ export interface GodmodeSnapshot {
   readonly drafts: Readonly<Record<string, string>>;
 }
 
-export type GodmodeThreadState = "unknown" | "off" | "on" | "not-connected" | "not-running";
+export type GodmodeThreadState =
+  | "unknown"
+  | "off"
+  | "on"
+  | "idle"
+  | "not-connected"
+  | "not-running";
 
 export function threadState(
-  { config, running, problem }: GodmodeSnapshot,
+  { config, running, idleStoppedAt, problem }: GodmodeSnapshot,
   threadId: string,
 ): GodmodeThreadState {
   if (config === null || problem !== null) return "unknown";
   if (!threadConfig(config, threadId).enabled) return "off";
-  if (!running) return "not-running";
+  if (!running) return idleStoppedAt === null ? "not-running" : "idle";
   return running.connected ? "on" : "not-connected";
 }
 
@@ -68,12 +79,30 @@ const toHostError = (error: unknown) =>
         ...(error instanceof Error ? { detail: error.message } : {}),
       });
 
-export function createGodmodeStore(host: GodmodeHost) {
+/** The thread needs the watcher that stopped at `idleStoppedAt`. */
+export type NeedsWatcher = (threadId: string, idleStoppedAt: string) => boolean;
+
+/** A prompt from before the stop was left for the user, so it does not count. */
+export const threadNeedsWatcher = (
+  thread: Parameters<typeof isThreadRunWorking>[0] & {
+    readonly source: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest">;
+  },
+  idleStoppedAt: string,
+) => {
+  const pending = thread.source.pendingRuntimeRequest;
+  return (
+    isThreadRunWorking(thread) ||
+    (pending !== null && DateTime.toEpochMillis(pending.createdAt) > Date.parse(idleStoppedAt))
+  );
+};
+
+export function createGodmodeStore(host: GodmodeHost, needsWatcher: NeedsWatcher) {
   const listeners = new Set<() => void>();
   let snapshot: GodmodeSnapshot = {
     config: null,
     running: null,
     lastError: null,
+    idleStoppedAt: null,
     machine: null,
     machineProblem: null,
     log: null,
@@ -88,6 +117,8 @@ export function createGodmodeStore(host: GodmodeHost) {
   let saved: GodModeConfig | null = null;
   let waiting: ((config: GodModeConfig) => GodModeConfig)[] = [];
   let version = 0;
+  /** One failed start is enough. After that the user starts it. */
+  let startFailed = false;
 
   const set = (change: Partial<GodmodeSnapshot>) => {
     snapshot = { ...snapshot, ...change };
@@ -96,11 +127,21 @@ export function createGodmodeStore(host: GodmodeHost) {
   const showConfig = () =>
     set({ config: saved && waiting.reduce((config, change) => change(config), saved) });
 
+  const showStatus = (
+    status: Pick<HostState, "running" | "lastError" | "idleStoppedAt">,
+    also: Partial<GodmodeSnapshot> = {},
+  ) =>
+    set({
+      running: status.running,
+      lastError: status.lastError,
+      idleStoppedAt: startFailed ? null : status.idleStoppedAt,
+      ...also,
+    });
   const readStatus = async () => {
     try {
-      set(await host.readStatus());
+      showStatus(await host.readStatus());
     } catch {
-      set({ running: null });
+      set({ running: null, idleStoppedAt: null });
     }
   };
   const readConfig = async () => {
@@ -121,19 +162,41 @@ export function createGodmodeStore(host: GodmodeHost) {
   const refresh = async () => {
     loadedAt = Date.now();
     await Promise.all([readConfig(), readStatus()]);
+    const { idleStoppedAt } = snapshot;
+    if (idleStoppedAt !== null) startIfIdle((threadId) => needsWatcher(threadId, idleStoppedAt));
   };
   const checkMachine = async () => {
     set({ machineProblem: null });
     try {
       const machine = await host.check();
-      set({ machine, running: machine.running, lastError: machine.lastError });
+      showStatus(machine, { machine });
     } catch (error) {
       set({ machineProblem: toHostError(error) });
     }
   };
 
+  const act = async (action: GodmodeAction) => {
+    set({ busy: action });
+    let failure: GodmodeHostError | null = null;
+    try {
+      await host[action]();
+    } catch (error) {
+      failure = toHostError(error);
+    }
+    startFailed = action === "start" && failure !== null;
+    await checkMachine();
+    set({ busy: null });
+    return failure;
+  };
+  const startIfIdle = (isNeeded: (threadId: string) => boolean) => {
+    const { config, idleStoppedAt, busy, problem } = snapshot;
+    if (idleStoppedAt === null || config === null || busy !== null || problem !== null) return;
+    if (Object.entries(config.threads).some(([id, { enabled }]) => enabled && isNeeded(id)))
+      void act("start");
+  };
+
   /** Shows the change at once. Resolves to the error when it could not be saved. */
-  const change = async (change: (config: GodModeConfig) => GodModeConfig) => {
+  const save = async (change: (config: GodModeConfig) => GodModeConfig) => {
     version += 1;
     waiting = [...waiting, change];
     showConfig();
@@ -146,6 +209,12 @@ export function createGodmodeStore(host: GodmodeHost) {
     version += 1;
     waiting = waiting.filter((other) => other !== change);
     showConfig();
+    return failure;
+  };
+  /** New settings can answer a prompt that an idle watcher left for the user. */
+  const change = async (change: (config: GodModeConfig) => GodModeConfig) => {
+    const failure = await save(change);
+    if (failure === null) startIfIdle(() => true);
     return failure;
   };
   const dropDrafts = (written: Readonly<Record<string, string>>) =>
@@ -217,21 +286,10 @@ export function createGodmodeStore(host: GodmodeHost) {
     /** Criteria on screen go with the switch in one write, so it is never on without them. */
     setEnabled: (threadId: string, enabled: boolean) => {
       const also = (config: GodModeConfig) => setThread(config, threadId, { enabled });
-      return enabled ? changeWithDrafts([GENERAL_CRITERIA, threadId], also) : change(also);
+      return enabled ? changeWithDrafts([GENERAL_CRITERIA, threadId], also) : save(also);
     },
 
-    async act(action: GodmodeAction) {
-      set({ busy: action });
-      let failure: GodmodeHostError | null = null;
-      try {
-        await host[action]();
-      } catch (error) {
-        failure = toHostError(error);
-      }
-      await checkMachine();
-      set({ busy: null });
-      return failure;
-    },
+    act,
   };
 }
 
@@ -242,7 +300,10 @@ const stores = new Map<EnvironmentId, GodmodeStore>();
 export function useGodmode(environmentId: EnvironmentId) {
   let store = stores.get(environmentId);
   if (!store) {
-    store = createGodmodeStore(godmodeHost(environmentId));
+    store = createGodmodeStore(godmodeHost(environmentId), (threadId, idleStoppedAt) => {
+      const thread = readThreadShell({ environmentId, threadId: ThreadId.make(threadId) });
+      return thread !== null && threadNeedsWatcher(thread, idleStoppedAt);
+    });
     stores.set(environmentId, store);
   }
   const connected = useEnvironmentConnectedWithConfig(environmentId);

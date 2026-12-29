@@ -1,3 +1,5 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { isThreadRunWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Link } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
@@ -17,6 +19,7 @@ import {
 import { Switch } from "~/components/ui/switch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
+import { useQuietThreadShellSelector } from "~/state/entities";
 import { canEnable, setThread, threadConfig, type GodModeLogLine } from "./godmodeConfig";
 import { CriteriaField, useGodmodeErrorText, useGodmodeFailureToast } from "./GodModeText";
 import {
@@ -46,6 +49,7 @@ const STATE_LABELS: Record<GodmodeThreadState, string | Msg> = {
   unknown: msg("Cannot tell whether God mode is on for this thread"),
   off: msg("God mode is off for this thread"),
   on: msg("God mode is on for this thread"),
+  idle: msg("God mode is on for this thread. The watcher starts when the thread works."),
   "not-connected": msg("God mode is on for this thread, but the watcher is not connected"),
   "not-running": msg("God mode is on for this thread, but the watcher is not running"),
 };
@@ -53,14 +57,26 @@ const STATE_ICONS: Record<GodmodeThreadState, string> = {
   unknown: "opacity-50",
   off: "",
   on: "fill-current text-warning",
+  idle: "fill-current text-warning opacity-50",
   "not-connected": "text-warning",
   "not-running": "text-warning",
 };
 
+const isWorking = (thread: EnvironmentThreadShell | null) =>
+  thread !== null && isThreadRunWorking(thread);
+
 export function GodModeThreadControl({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const m = useMessages();
   const [open, setOpen] = useState(false);
-  const state = threadState(useGodmode(threadRef.environmentId), threadRef.threadId);
+  const godmode = useGodmode(threadRef.environmentId);
+  const { connected, store } = godmode;
+  const state = threadState(godmode, threadRef.threadId);
+  const isOn = state !== "unknown" && state !== "off";
+  const works = useQuietThreadShellSelector(threadRef, isWorking);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a run that starts can need a watcher that stopped, before the next poll sees it
+  useEffect(() => {
+    if (connected && isOn && works) void store.refresh();
+  }, [connected, isOn, works, store]);
   const label = m(STATE_LABELS[state]);
   return (
     <Popover
@@ -97,7 +113,8 @@ export function GodModeThreadPanel({ threadRef }: { readonly threadRef: ScopedTh
   const errorText = useGodmodeErrorText();
   const showFailure = useGodmodeFailureToast();
   const { environmentId, threadId } = threadRef;
-  const { config, running, problem, log, drafts, connected, store } = useGodmode(environmentId);
+  const { config, running, idleStoppedAt, problem, log, drafts, connected, store } =
+    useGodmode(environmentId);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the watcher's files while the panel is open
   useEffect(() => {
@@ -140,7 +157,7 @@ export function GodModeThreadPanel({ threadRef }: { readonly threadRef: ScopedTh
           aria-labelledby={`${id}-title`}
           checked={thread.enabled}
           // Switching off must always work.
-          disabled={!thread.enabled && (!running || !allowed.ok)}
+          disabled={!thread.enabled && ((!running && idleStoppedAt === null) || !allowed.ok)}
           onCheckedChange={async (enabled) =>
             showFailure(await store.setEnabled(threadId, enabled))
           }
@@ -150,6 +167,12 @@ export function GodModeThreadPanel({ threadRef }: { readonly threadRef: ScopedTh
       <div className="grid gap-1.5 text-xs">
         {problem ? (
           <p className="text-warning">{errorText(problem)}</p>
+        ) : !running && idleStoppedAt !== null ? (
+          <p className="text-muted-foreground">
+            <T>
+              The watcher stopped because it had nothing to do. It starts when the thread works.
+            </T>
+          </p>
         ) : !running ? (
           <p className="text-warning">
             <T>The watcher is not running, so nothing is approved.</T>

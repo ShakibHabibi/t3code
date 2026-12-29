@@ -49,6 +49,7 @@ const GodModeStatus = Schema.Struct({
   version: Schema.String,
   connected: Schema.Boolean,
   lastError: Schema.optionalKey(Schema.String),
+  idleStoppedAt: Schema.optionalKey(Schema.String),
 });
 export type GodModeStatus = typeof GodModeStatus.Type;
 

@@ -163,6 +163,7 @@ it("follows the thread list through snapshot, update, patch and removal", () => 
     title: "a",
     tags: [],
     pending: { id: "r1", kind: "command", userOnly: true },
+    working: false,
   });
   emit({ kind: "thread.updated", thread: shellThread("b", { tags: ["godmode-judge"] }) });
   expect(threads[1]!.tags).toEqual(["godmode-judge"]);
@@ -180,6 +181,50 @@ it("keeps the threads when a snapshot only adds project details", () => {
     resolvedRepositoryIdentityRoots: ["/code/app"],
   });
   expect(threads.map((t) => t.id)).toEqual(["a"]);
+});
+it.each<[boolean, string, Obj]>([
+  [false, "no run", { activityRunStatus: null, status: "completed" }],
+  [true, "a run", { activityRunStatus: "running", status: "running" }],
+  [true, "a run on an engine that does not name the activity", { status: "waiting" }],
+  [false, "a queued run that Stop holds", { activityRunStatus: null, status: "queued" }],
+  [
+    false,
+    "a prompt that waits for the user",
+    { activityRunStatus: "waiting", pendingRuntimeRequest: { id: "r", kind: "command" } },
+  ],
+  [
+    true,
+    "a question that the run works past",
+    {
+      activityRunStatus: "running",
+      pendingRuntimeRequest: { id: "r", kind: "user_input", blocking: false },
+    },
+  ],
+  [true, "a subagent", { status: "completed", pendingBackgroundTasks: [{ kind: "subagent" }] }],
+  [
+    true,
+    "a command the agent waits for",
+    { status: "completed", pendingBackgroundTasks: [{ kind: "command", awaited: true }] },
+  ],
+  [
+    false,
+    "a dev server the agent left on",
+    { status: "completed", pendingBackgroundTasks: [{ kind: "command" }] },
+  ],
+  [
+    true,
+    "a usage limit it resumes after",
+    { status: "failed", limitRecovery: { autoResume: true } },
+  ],
+  [false, "a usage limit it stops at", { status: "failed", limitRecovery: { autoResume: false } }],
+])("says working=%s for %s", (working, _case, extra) => {
+  let threads: ShellThread[] = [];
+  engine.watchShell((list) => void (threads = list));
+  streams[0]!.emit({
+    kind: "snapshot",
+    snapshot: { projects: [], threads: [shellThread("a", extra)] },
+  });
+  expect(threads[0]!.working).toBe(working);
 });
 it("subscribes again when the engine asks for a new snapshot", () => {
   engine.watchShell(() => {});
