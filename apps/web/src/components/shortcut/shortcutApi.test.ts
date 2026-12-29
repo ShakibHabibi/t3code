@@ -7,6 +7,7 @@ interface Call {
   readonly method: string;
   readonly headers: Record<string, string>;
   readonly body: unknown;
+  readonly cache: RequestCache | undefined;
 }
 
 const WHOAMI = {
@@ -40,6 +41,7 @@ const makeClient = () =>
         method: init?.method ?? "GET",
         headers: { ...(init?.headers as Record<string, string>) },
         body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        cache: init?.cache,
       });
       const reply = replies.shift();
       return reply ? reply() : new Response(JSON.stringify(EMPTY));
@@ -164,6 +166,8 @@ it("reads an image with the token in its address and no Authorization header", a
   expect(blob.type).toBe("image/png");
   expect(calls[0]!.url).toBe("https://media.app.shortcut.com/a.png?token=sct_rw_test");
   expect(calls[0]!.headers).toEqual({});
+  // The browser's disk cache would keep the address, and the token with it.
+  expect(calls[0]!.cache).toBe("no-store");
 });
 it("fails as unauthorized when there is no token, without a request", async () => {
   token = null;

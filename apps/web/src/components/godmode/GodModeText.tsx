@@ -1,5 +1,4 @@
 import { useGT } from "gt-react";
-import { useState } from "react";
 
 import { Textarea } from "~/components/ui/textarea";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -49,17 +48,16 @@ export function CriteriaField({
   label,
   placeholder,
   value,
-  disabled,
+  onChange,
   onSave,
 }: {
   readonly id: string;
   readonly label: string;
   readonly placeholder: string;
   readonly value: string;
-  readonly disabled: boolean;
-  readonly onSave: (text: string) => Promise<GodmodeHostError | null>;
+  readonly onChange: (text: string) => void;
+  readonly onSave: () => void;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
   return (
     <Textarea
       id={id}
@@ -67,14 +65,9 @@ export function CriteriaField({
       placeholder={placeholder}
       rows={4}
       size="sm"
-      disabled={disabled}
-      value={draft ?? value}
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={async () => {
-        if (draft === null) return;
-        const failure = draft === value ? null : await onSave(draft);
-        if (failure === null) setDraft((current) => (current === draft ? null : current));
-      }}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      onBlur={onSave}
     />
   );
 }

@@ -13,6 +13,8 @@ export interface JudgeInput {
 export interface Judgement {
   verdict: Verdict;
   reason: string;
+  /** The judge itself broke, so asking again can help. */
+  failed?: true;
 }
 
 export const VERDICT_SCHEMA = {

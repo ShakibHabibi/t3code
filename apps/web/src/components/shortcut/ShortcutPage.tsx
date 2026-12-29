@@ -4,6 +4,7 @@ import { T, useGT } from "gt-react";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
+import { Button } from "~/components/ui/button";
 import { SidebarInset } from "~/components/ui/sidebar";
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
@@ -15,7 +16,7 @@ import { ShortcutStoryListView } from "./ShortcutStoryListView";
 import { ShortcutStoryPanel } from "./ShortcutStoryPanel";
 import { toIssueEntry } from "./shortcutConvert";
 import type { ShortcutSearch } from "./shortcutSearch.logic";
-import { connectShortcut, useShortcutConnection } from "./shortcutSession";
+import { connectShortcut, disconnectShortcut, useShortcutConnection } from "./shortcutSession";
 
 export function ShortcutPage() {
   const gt = useGT();
@@ -54,6 +55,16 @@ export function ShortcutPage() {
                 </h1>
               </WorkspaceBreadcrumbItem>
             </WorkspaceBreadcrumb>
+            {session ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                className="ms-auto shrink-0"
+                onClick={() => disconnectShortcut()}
+              >
+                <T>Change token</T>
+              </Button>
+            ) : null}
           </WorkspacePageHeader>
           {connection.status === "disconnected" ? (
             <ShortcutSetup

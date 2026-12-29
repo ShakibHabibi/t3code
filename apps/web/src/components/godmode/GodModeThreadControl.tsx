@@ -19,7 +19,12 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
 import { canEnable, setThread, threadConfig, type GodModeLogLine } from "./godmodeConfig";
 import { CriteriaField, useGodmodeErrorText, useGodmodeFailureToast } from "./GodModeText";
-import { useGodmode, type GodmodeSnapshot } from "./godmodeStore";
+import {
+  threadState,
+  useGodmode,
+  type GodmodeSnapshot,
+  type GodmodeThreadState,
+} from "./godmodeStore";
 
 const LOG_LINES = 20;
 const REFRESH_MS = 10_000;
@@ -37,17 +42,26 @@ const ANSWER_LABELS = {
   off: msg("Off"),
 } as const;
 type AnswerChoice = keyof typeof ANSWER_LABELS;
+const STATE_LABELS: Record<GodmodeThreadState, string | Msg> = {
+  unknown: msg("Cannot tell whether God mode is on for this thread"),
+  off: msg("God mode is off for this thread"),
+  on: msg("God mode is on for this thread"),
+  "not-connected": msg("God mode is on for this thread, but the watcher is not connected"),
+  "not-running": msg("God mode is on for this thread, but the watcher is not running"),
+};
+const STATE_ICONS: Record<GodmodeThreadState, string> = {
+  unknown: "opacity-50",
+  off: "",
+  on: "fill-current text-warning",
+  "not-connected": "text-warning",
+  "not-running": "text-warning",
+};
 
 export function GodModeThreadControl({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
-  const gt = useGT();
+  const m = useMessages();
   const [open, setOpen] = useState(false);
-  const { config, running } = useGodmode(threadRef.environmentId);
-  const isOn = config !== null && threadConfig(config, threadRef.threadId).enabled;
-  const label = !isOn
-    ? gt`God mode is off for this thread`
-    : running
-      ? gt`God mode is on for this thread`
-      : gt`God mode is on for this thread, but the watcher is not running`;
+  const state = threadState(useGodmode(threadRef.environmentId), threadRef.threadId);
+  const label = m(STATE_LABELS[state]);
   return (
     <Popover
       open={open}
@@ -65,9 +79,7 @@ export function GodModeThreadControl({ threadRef }: { readonly threadRef: Scoped
             />
           }
         >
-          <ZapIcon
-            className={isOn ? (running ? "fill-current text-warning" : "text-warning") : undefined}
-          />
+          <ZapIcon className={STATE_ICONS[state]} />
         </TooltipTrigger>
         <TooltipPopup>{label}</TooltipPopup>
       </Tooltip>
@@ -85,7 +97,7 @@ export function GodModeThreadPanel({ threadRef }: { readonly threadRef: ScopedTh
   const errorText = useGodmodeErrorText();
   const showFailure = useGodmodeFailureToast();
   const { environmentId, threadId } = threadRef;
-  const { config, running, problem, log, store } = useGodmode(environmentId);
+  const { config, running, problem, log, drafts, store } = useGodmode(environmentId);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the watcher's files while the panel is open
   useEffect(() => {
@@ -111,9 +123,7 @@ export function GodModeThreadPanel({ threadRef }: { readonly threadRef: ScopedTh
   const thread = threadConfig(config, threadId);
   const allowed = canEnable(config, threadId);
   const change = async (patch: Parameters<typeof setThread>[2]) => {
-    const failure = await store.change((current) => setThread(current, threadId, patch));
-    showFailure(failure);
-    return failure;
+    showFailure(await store.change((current) => setThread(current, threadId, patch)));
   };
   const hasCriteria = `${config.generalCriteria}${thread.criteria}`.trim() !== "";
   const answers: AnswerChoice =
@@ -130,14 +140,22 @@ export function GodModeThreadPanel({ threadRef }: { readonly threadRef: ScopedTh
           checked={thread.enabled}
           // Switching off must always work.
           disabled={!thread.enabled && (!running || !allowed.ok)}
-          onCheckedChange={(enabled) => void change({ enabled })}
+          onCheckedChange={async (enabled) =>
+            showFailure(await store.setEnabled(threadId, enabled))
+          }
         />
       </div>
 
       <div className="grid gap-1.5 text-xs">
-        {!running ? (
+        {problem ? (
+          <p className="text-warning">{errorText(problem)}</p>
+        ) : !running ? (
           <p className="text-warning">
             <T>The watcher is not running, so nothing is approved.</T>
+          </p>
+        ) : !running.connected ? (
+          <p className="text-warning">
+            <T>The watcher is not connected to the engine, so nothing is approved.</T>
           </p>
         ) : null}
         {!allowed.ok ? (
@@ -160,9 +178,9 @@ export function GodModeThreadPanel({ threadRef }: { readonly threadRef: ScopedTh
           id={`${id}-criteria`}
           label={gt`Criteria for this thread`}
           placeholder={gt`For example: only git commit is allowed`}
-          value={thread.criteria}
-          disabled={false}
-          onSave={(criteria) => change({ criteria })}
+          value={drafts[threadId] ?? thread.criteria}
+          onChange={(text) => store.setDraft(threadId, text)}
+          onSave={async () => showFailure(await store.saveCriteria(threadId))}
         />
         {config.generalCriteria.trim() ? (
           <p className="text-muted-foreground text-xs">

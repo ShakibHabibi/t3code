@@ -6,26 +6,33 @@ import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 
 import { PullRequestMarkdownTextarea } from "../pullRequest/PullRequestMarkdownTextarea";
 import type { ShortcutClient } from "./shortcutApi";
+import { dropShortcutDraft, useShortcutDraft } from "./shortcutDrafts";
 import { ShortcutStoryBody } from "./ShortcutStoryBody";
 
 /** Upstream's markdown editor saves only with source control access, which a story does not need. */
 export function ShortcutDescriptionEditor({
+  draftKey,
   value,
   images,
   storyUrl,
   saving,
   onSave,
-  onCancel,
+  onCancel: close,
 }: {
+  draftKey: string;
   value: string;
-  images: Pick<ShortcutClient, "fetchImage" | "imageUrl">;
+  images: Pick<ShortcutClient, "fetchImage">;
   storyUrl: string;
   saving: boolean;
   onSave: (next: string) => void;
   onCancel: () => void;
 }) {
   const gt = useGT();
-  const [draft, setDraft] = useState(value);
+  const [draft, setDraft] = useShortcutDraft(draftKey, value);
+  const onCancel = () => {
+    dropShortcutDraft(draftKey);
+    close();
+  };
   const [preview, setPreview] = useState(false);
   return (
     <div

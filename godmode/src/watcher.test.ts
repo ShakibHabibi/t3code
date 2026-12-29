@@ -221,12 +221,52 @@ it("treats already-resolved as normal", async () => {
     expect.objectContaining({ action: "left-for-user", reason: expect.stringMatching(/already/i) }),
   ]);
 });
-it("logs a failed answer once and does not try it again in a loop", async () => {
+it("never judges a request by the agent's reason alone", async () => {
+  current = judged();
+  await shell([
+    thread("t1", [pending("r1", "file-change", { prompt: "", reason: "I only edit docs" })]),
+  ]);
+  expect([judgeCalls, responses]).toEqual([[], []]);
+  expect(logged[0]).toMatchObject({ action: "left-for-user", verdict: "UNSURE" });
+});
+it("tries again when an answer fails once", async () => {
+  current = on();
+  let calls = 0;
+  respondResult = async () => {
+    if (++calls === 1) throw new Error("timeout");
+    return "ok";
+  };
+  await shell([command()]);
+  expect(responses).toHaveLength(2);
+  expect(logged).toEqual([expect.objectContaining({ action: "accepted" })]);
+});
+it("asks the judge again when the judge itself fails, and declines nothing meanwhile", async () => {
+  current = judged({ onViolation: "decline" });
+  judgement = async () =>
+    judgeCalls.length === 1
+      ? { verdict: "UNSURE", reason: "The judge run failed", failed: true }
+      : { verdict: "APPROVE", reason: "ok" };
+  await shell([command()]);
+  expect(judgeCalls).toHaveLength(2);
+  expect(responses.map((r) => r[2])).toEqual([{ decision: "accept" }]);
+});
+it("follows the setting when the judge keeps failing", async () => {
+  current = judged();
+  judgement = async () => ({ verdict: "UNSURE", reason: "The judge run failed", failed: true });
+  await shell([command()]);
+  await shell([command()]);
+  expect(judgeCalls).toHaveLength(4);
+  expect(logged).toEqual([
+    expect.objectContaining({ action: "left-for-user", reason: "The judge run failed" }),
+  ]);
+});
+it("logs an answer that keeps failing once, and stops trying", async () => {
   current = on();
   respondResult = async () => Promise.reject(new Error("not resumable"));
   await shell([command()]);
   await shell([command()]);
-  expect(responses).toHaveLength(1);
+  expect(responses).toHaveLength(4);
+  expect(sleeps).toEqual([2000, 10_000, 30_000]);
   expect(logged).toEqual([
     expect.objectContaining({ action: "error", reason: expect.stringContaining("not resumable") }),
   ]);

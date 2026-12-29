@@ -48,9 +48,16 @@ export function ShortcutErrorNotice({
           <T>Read token again</T>
         </Button>
       ) : (
-        <Button size="xs" variant="outline" onClick={onRetry}>
-          <T>Retry</T>
-        </Button>
+        <div className="flex gap-1.5">
+          {error.kind === "forbidden" ? (
+            <Button size="xs" variant="outline" onClick={() => disconnectShortcut()}>
+              <T>Change token</T>
+            </Button>
+          ) : null}
+          <Button size="xs" variant="outline" onClick={onRetry}>
+            <T>Retry</T>
+          </Button>
+        </div>
       )}
     </div>
   );

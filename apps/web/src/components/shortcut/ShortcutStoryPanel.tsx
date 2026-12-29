@@ -38,6 +38,7 @@ import {
 } from "../pullRequest/pullRequestPresentation";
 import { ShortcutCommentComposer } from "./ShortcutCommentComposer";
 import { ShortcutDescriptionEditor } from "./ShortcutDescriptionEditor";
+import { dropShortcutDraft, hasShortcutDraft } from "./shortcutDrafts";
 import { ShortcutErrorNotice, useShortcutErrorText } from "./ShortcutErrorNotice";
 import { ShortcutPicker } from "./ShortcutPicker";
 import { ShortcutStoryBody } from "./ShortcutStoryBody";
@@ -98,7 +99,11 @@ export function ShortcutStoryPanel({
     pending,
     store,
   } = useShortcutStory(session, storyId);
-  const [editing, setEditing] = useState<"title" | "description" | null>(null);
+  const draftKey = `${session.context.workspaceSlug}:${storyId}`;
+  const descriptionKey = `${draftKey}:description`;
+  const [editing, setEditing] = useState<"title" | "description" | null>(() =>
+    session.canEdit && hasShortcutDraft(descriptionKey) ? "description" : null,
+  );
   const [titleDraft, setTitleDraft] = useState("");
 
   const save = async (change: () => Promise<void>, failureTitle: string): Promise<boolean> => {
@@ -349,11 +354,17 @@ export function ShortcutStoryPanel({
         >
           {editing === "description" ? (
             <ShortcutDescriptionEditor
+              draftKey={descriptionKey}
               value={story.description ?? ""}
               images={session.api}
               storyUrl={detail.url}
               saving={pending}
-              onSave={(next) => void saveEdit(() => store.setDescription(next))}
+              onSave={(next) =>
+                void saveEdit(async () => {
+                  await store.setDescription(next);
+                  dropShortcutDraft(descriptionKey);
+                })
+              }
               onCancel={() => setEditing(null)}
             />
           ) : detail.body.trim() ? (
@@ -491,6 +502,7 @@ export function ShortcutStoryPanel({
       </div>
       {canComment ? (
         <ShortcutCommentComposer
+          draftKey={`${draftKey}:comment`}
           onSubmit={(text) => save(() => store.comment(text), gt`The comment could not be posted`)}
         />
       ) : null}

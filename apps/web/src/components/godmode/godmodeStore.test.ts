@@ -1,8 +1,8 @@
-import { beforeEach, expect, it } from "vite-plus/test";
+import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 import { DEFAULT_CONFIG, setThread, type GodModeConfig, type GodModeStatus } from "./godmodeConfig";
 import { GodmodeHostError, type GodmodeHost, type HostState } from "./godmodeHost";
-import { createGodmodeStore } from "./godmodeStore";
+import { createGodmodeStore, GENERAL_CRITERIA, threadState } from "./godmodeStore";
 
 const settle = async () => {
   for (let i = 0; i < 30; i++) await Promise.resolve();
@@ -120,4 +120,76 @@ it("reads the log on demand, and says when it cannot", async () => {
   host.readLog = failure("read-failed");
   await store.loadLog();
   expect(store.getSnapshot().log).toBe("failed");
+});
+
+it("switches on with criteria whose own save failed", async () => {
+  await store.refresh();
+  const { updateConfig } = host;
+  host.updateConfig = failure("write-failed");
+  store.setDraft("t1", "only git commit");
+  store.setDraft(GENERAL_CRITERIA, "never push");
+  const criteria = store.saveCriteria("t1");
+  host.updateConfig = updateConfig;
+  const enabled = store.setEnabled("t1", true);
+  expect(await criteria).toMatchObject({ reason: "write-failed" });
+  expect(await enabled).toBeNull();
+  expect(saved).toMatchObject({
+    generalCriteria: "never push",
+    threads: { t1: { enabled: true, criteria: "only git commit" } },
+  });
+  expect(store.getSnapshot().drafts).toEqual({});
+});
+it("keeps criteria that could not be saved, and text typed during a save", async () => {
+  await store.refresh();
+  const { updateConfig } = host;
+  host.updateConfig = failure("write-failed");
+  store.setDraft("t1", "a");
+  await store.saveCriteria("t1");
+  expect(store.getSnapshot().drafts).toEqual({ t1: "a" });
+  host.updateConfig = updateConfig;
+  const save = store.saveCriteria("t1");
+  store.setDraft("t1", "ab");
+  await save;
+  expect(saved.threads.t1?.criteria).toBe("a");
+  expect(store.getSnapshot().drafts).toEqual({ t1: "ab" });
+});
+it("keeps the last settings on screen when a later read fails", async () => {
+  saved = on("t1")(saved);
+  await store.refresh();
+  host.readConfig = failure("read-failed");
+  await store.refresh();
+  expect(isOn("t1")).toBe(true);
+  expect(store.getSnapshot().problem).toBe("read-failed");
+});
+it("reads again while a component looks at it, and stops after that", async () => {
+  vi.useFakeTimers();
+  try {
+    let reads = 0;
+    host.readConfig = async () => (reads++, saved);
+    const stop = store.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reads).toBe(3);
+    stop();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(reads).toBe(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("says how a thread stands, and never guesses", async () => {
+  const state = () => threadState(store.getSnapshot(), "t1");
+  host.readConfig = failure("read-failed");
+  await store.refresh();
+  expect(state()).toBe("unknown");
+  host.readConfig = async () => saved;
+  await store.refresh();
+  expect(state()).toBe("off");
+  await store.change(on("t1"));
+  expect(state()).toBe("on");
+  host.readStatus = async () => ({ running: { ...running, connected: false }, lastError: null });
+  await store.refresh();
+  expect(state()).toBe("not-connected");
+  host.readStatus = async () => ({ running: null, lastError: null });
+  await store.refresh();
+  expect(state()).toBe("not-running");
 });

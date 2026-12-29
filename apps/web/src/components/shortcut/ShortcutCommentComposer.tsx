@@ -6,16 +6,19 @@ import { Spinner } from "~/components/ui/spinner";
 import { markdownProseDirection } from "~/textDirection";
 
 import { ComposerSurface } from "../chat/ComposerSurface";
+import { useShortcutDraft } from "./shortcutDrafts";
 
 /** The thread composer's card, floating over the story's comments. */
 export function ShortcutCommentComposer({
+  draftKey,
   onSubmit,
 }: {
+  draftKey: string;
   /** False when the comment was not posted, which keeps the text. */
   onSubmit: (text: string) => Promise<boolean>;
 }) {
   const gt = useGT();
-  const [text, setText] = useState("");
+  const [text, setText] = useShortcutDraft(draftKey, "");
   const [posting, setPosting] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const empty = text.trim().length === 0;

@@ -1,7 +1,13 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useSyncExternalStore } from "react";
 
-import type { GodModeConfig, GodModeLogLine, GodModeStatus } from "./godmodeConfig";
+import {
+  setThread,
+  threadConfig,
+  type GodModeConfig,
+  type GodModeLogLine,
+  type GodModeStatus,
+} from "./godmodeConfig";
 import {
   GodmodeHostError,
   godmodeHost,
@@ -9,6 +15,10 @@ import {
   type GodmodeHost,
   type HostState,
 } from "./godmodeHost";
+
+const REFRESH_MS = 30_000;
+/** The key of the general criteria among the drafts. Threads use their id. */
+export const GENERAL_CRITERIA = "general";
 
 export type GodmodeAction = "install" | "start" | "stop";
 
@@ -22,7 +32,26 @@ export interface GodmodeSnapshot {
   readonly log: readonly GodModeLogLine[] | "failed" | null;
   readonly busy: GodmodeAction | null;
   readonly problem: GodmodeHostError["reason"] | null;
+  /** Criteria that were typed and are not on the machine yet. */
+  readonly drafts: Readonly<Record<string, string>>;
 }
+
+export type GodmodeThreadState = "unknown" | "off" | "on" | "not-connected" | "not-running";
+
+export function threadState(
+  { config, running, problem }: GodmodeSnapshot,
+  threadId: string,
+): GodmodeThreadState {
+  if (config === null || problem !== null) return "unknown";
+  if (!threadConfig(config, threadId).enabled) return "off";
+  if (!running) return "not-running";
+  return running.connected ? "on" : "not-connected";
+}
+
+const withCriteria = (config: GodModeConfig, key: string, criteria: string) =>
+  key === GENERAL_CRITERIA
+    ? { ...config, generalCriteria: criteria }
+    : setThread(config, key, { criteria });
 
 const toHostError = (error: unknown) =>
   isGodmodeHostError(error)
@@ -42,8 +71,10 @@ export function createGodmodeStore(host: GodmodeHost) {
     log: null,
     busy: null,
     problem: null,
+    drafts: {},
   };
-  let isLoaded = false;
+  let loadedAt = Number.NEGATIVE_INFINITY;
+  let timer: ReturnType<typeof setInterval> | undefined;
   /** The settings on the machine, as far as this page knows. */
   let saved: GodModeConfig | null = null;
   let waiting: ((config: GodModeConfig) => GodModeConfig)[] = [];
@@ -72,13 +103,14 @@ export function createGodmodeStore(host: GodmodeHost) {
       set({ problem: null });
     } catch (error) {
       if (started !== version) return;
-      saved = null;
-      set({ problem: toHostError(error).reason });
+      const { reason } = toHostError(error);
+      if (reason === "bad-config") saved = null;
+      set({ problem: reason });
     }
     showConfig();
   };
   const refresh = async () => {
-    isLoaded = true;
+    loadedAt = Date.now();
     await Promise.all([readConfig(), readStatus()]);
   };
   const checkMachine = async () => {
@@ -90,12 +122,59 @@ export function createGodmodeStore(host: GodmodeHost) {
     }
   };
 
+  /** Shows the change at once. Resolves to the error when it could not be saved. */
+  const change = async (change: (config: GodModeConfig) => GodModeConfig) => {
+    version += 1;
+    waiting = [...waiting, change];
+    showConfig();
+    let failure: GodmodeHostError | null = null;
+    try {
+      saved = await host.updateConfig(change);
+    } catch (error) {
+      failure = toHostError(error);
+    }
+    version += 1;
+    waiting = waiting.filter((other) => other !== change);
+    showConfig();
+    return failure;
+  };
+  const dropDrafts = (written: Readonly<Record<string, string>>) =>
+    set({
+      drafts: Object.fromEntries(
+        Object.entries(snapshot.drafts).filter(([key, text]) => written[key] !== text),
+      ),
+    });
+  const changeWithDrafts = async (
+    keys: readonly string[],
+    also: (config: GodModeConfig) => GodModeConfig = (config) => config,
+  ) => {
+    const written = Object.fromEntries(
+      Object.entries(snapshot.drafts).filter(([key]) => keys.includes(key)),
+    );
+    const failure = await change((config) =>
+      also(
+        Object.entries(written).reduce(
+          (next, [key, criteria]) => withCriteria(next, key, criteria),
+          config,
+        ),
+      ),
+    );
+    if (failure === null) dropDrafts(written);
+    return failure;
+  };
+
   return {
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) {
       listeners.add(listener);
-      if (!isLoaded) void refresh();
-      return () => void listeners.delete(listener);
+      if (Date.now() - loadedAt >= REFRESH_MS) void refresh();
+      timer ??= setInterval(() => void refresh(), REFRESH_MS);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size > 0) return;
+        clearInterval(timer);
+        timer = undefined;
+      };
     },
     refresh,
     checkMachine,
@@ -107,21 +186,23 @@ export function createGodmodeStore(host: GodmodeHost) {
       }
     },
 
-    /** Shows the change at once. Resolves to the error when it could not be saved. */
-    async change(change: (config: GodModeConfig) => GodModeConfig) {
-      version += 1;
-      waiting = [...waiting, change];
-      showConfig();
-      let failure: GodmodeHostError | null = null;
-      try {
-        saved = await host.updateConfig(change);
-      } catch (error) {
-        failure = toHostError(error);
-      }
-      version += 1;
-      waiting = waiting.filter((other) => other !== change);
-      showConfig();
-      return failure;
+    change,
+    setDraft: (key: string, text: string) => set({ drafts: { ...snapshot.drafts, [key]: text } }),
+    async saveCriteria(key: string) {
+      const draft = snapshot.drafts[key];
+      if (draft === undefined) return null;
+      const now =
+        key === GENERAL_CRITERIA
+          ? snapshot.config?.generalCriteria
+          : snapshot.config && threadConfig(snapshot.config, key).criteria;
+      if (draft !== now) return changeWithDrafts([key]);
+      dropDrafts({ [key]: draft });
+      return null;
+    },
+    /** Criteria on screen go with the switch in one write, so it is never on without them. */
+    setEnabled: (threadId: string, enabled: boolean) => {
+      const also = (config: GodModeConfig) => setThread(config, threadId, { enabled });
+      return enabled ? changeWithDrafts([GENERAL_CRITERIA, threadId], also) : change(also);
     },
 
     async act(action: GodmodeAction) {

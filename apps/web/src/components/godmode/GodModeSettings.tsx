@@ -29,7 +29,7 @@ import { providersIgnoringCheckedAtAtom } from "~/state/server";
 
 import type { GodModeConfig } from "./godmodeConfig";
 import { CriteriaField, useGodmodeErrorText, useGodmodeFailureToast } from "./GodModeText";
-import { useGodmode, type GodmodeAction } from "./godmodeStore";
+import { GENERAL_CRITERIA, useGodmode, type GodmodeAction } from "./godmodeStore";
 
 const REFRESH_MS = 10_000;
 const VIOLATION_LABELS = {
@@ -106,7 +106,7 @@ function MachineSettings({ environmentId }: { readonly environmentId: Environmen
   const m = useMessages();
   const errorText = useGodmodeErrorText();
   const showFailure = useGodmodeFailureToast();
-  const { config, problem, store } = useGodmode(environmentId);
+  const { config, problem, drafts, store } = useGodmode(environmentId);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- checks the machine, then polls the watcher's files while the page is open
   useEffect(() => {
@@ -119,12 +119,16 @@ function MachineSettings({ environmentId }: { readonly environmentId: Environmen
   const change = async (patch: Partial<GodModeConfig>) => {
     const failure = await store.change((current) => ({ ...current, ...patch }));
     showFailure(failure);
-    return failure;
   };
 
   return (
     <>
       <WatcherSection environmentId={environmentId} />
+      {config !== null && problem ? (
+        <p role="status" className="px-3 text-sm text-warning sm:px-4">
+          {errorText(problem)}
+        </p>
+      ) : null}
       {config === null ? (
         <p className="px-3 text-muted-foreground text-sm sm:px-4">
           {problem ? errorText(problem) : gt`Loading…`}
@@ -187,9 +191,9 @@ function MachineSettings({ environmentId }: { readonly environmentId: Environmen
                 id="god-mode-general-criteria"
                 label={gt`General criteria`}
                 placeholder={gt`For example: never push, never delete files outside the project`}
-                value={config.generalCriteria}
-                disabled={false}
-                onSave={(generalCriteria) => change({ generalCriteria })}
+                value={drafts[GENERAL_CRITERIA] ?? config.generalCriteria}
+                onChange={(text) => store.setDraft(GENERAL_CRITERIA, text)}
+                onSave={async () => showFailure(await store.saveCriteria(GENERAL_CRITERIA))}
               />
             </div>
           </SettingsRow>

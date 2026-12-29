@@ -219,6 +219,8 @@ export function createShortcutClient(deps: {
       const response = await deps
         .fetch(imageUrl(url), {
           credentials: "omit",
+          // The disk cache would keep the address, and the token with it.
+          cache: "no-store",
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         })
         .catch(() => {

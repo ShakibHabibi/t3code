@@ -48,7 +48,7 @@ it.each(["failed", "cancelled", "interrupted", "rolled_back"])(
   "is UNSURE when the run is %s, whatever it wrote",
   async (status) => {
     const e = engine({ judgeResult: async () => ({ status, output: "APPROVE" }) });
-    expect((await judge(e, model, input)).verdict).toBe("UNSURE");
+    expect(await judge(e, model, input)).toMatchObject({ verdict: "UNSURE", failed: true });
   },
 );
 it("is UNSURE when there is no model, and starts nothing", async () => {
@@ -59,7 +59,10 @@ it.each([
   ["cannot start", { startJudge: () => Promise.reject(new Error("signed out")) }],
   ["cannot be read", { judgeResult: () => Promise.reject(new Error("closed")) }],
 ])("is UNSURE and cleans up when the judge %s", async (_name, broken) => {
-  expect((await judge(engine(broken), model, input)).verdict).toBe("UNSURE");
+  expect(await judge(engine(broken), model, input)).toMatchObject({
+    verdict: "UNSURE",
+    failed: true,
+  });
   expect(deleted).toHaveLength(1);
 });
 it.each([
@@ -69,7 +72,11 @@ it.each([
 ])("is UNSURE after 90 seconds when the judge does not %s", async (_name, hanging) => {
   const verdict = judge(engine(hanging), model, input);
   await vi.advanceTimersByTimeAsync(90_000);
-  expect(await verdict).toEqual({ verdict: "UNSURE", reason: expect.stringMatching(/90 seconds/) });
+  expect(await verdict).toEqual({
+    verdict: "UNSURE",
+    reason: expect.stringMatching(/90 seconds/),
+    failed: true,
+  });
   expect(deleted).toHaveLength(1);
 });
 it("deletes the thread it created, and a failed deletion does not change the verdict", async () => {

@@ -12,7 +12,7 @@ import type { ShortcutClient } from "./shortcutApi";
 import { SHORTCUT_ENVIRONMENT_ID } from "./shortcutConvert";
 import { splitStoryImages } from "./storyImages";
 
-type Images = Pick<ShortcutClient, "fetchImage" | "imageUrl">;
+type Images = Pick<ShortcutClient, "fetchImage">;
 
 /** Upstream markdown needs the engine that opens files; a story names none, so any will do. */
 const markdownEnvironmentId = () => localEnvironmentId() ?? SHORTCUT_ENVIRONMENT_ID;
@@ -41,9 +41,9 @@ function StoryImage({
         objectUrl = URL.createObjectURL(blob);
         setSrc(objectUrl);
       },
-      // An image tag still works where a cross-origin read is refused.
+      // Never an image tag with the token in its address: the disk cache could keep it.
       () => {
-        if (!stopped) setSrc(images.imageUrl(url));
+        if (!stopped) setFailed(true);
       },
     );
     return () => {

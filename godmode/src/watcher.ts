@@ -22,6 +22,7 @@ const MAX_BACKOFF_MS = 60_000;
 const RESCAN_MS = 10_000;
 const CARD_TRIES = 5;
 const CARD_WAIT_MS = 500;
+const RETRY_WAITS_MS = [2000, 10_000, 30_000];
 
 type Outcome = Pick<GodModeLogLine, "action" | "reason" | "verdict"> & { send?: Response };
 
@@ -37,8 +38,9 @@ const settingsFor = (config: GodModeConfig, threadId: string) =>
     Object.hasOwn(config.threads, threadId) ? config.threads[threadId] : null,
   ]);
 
+/** The agent's own reason is a claim, so it cannot stand in for the prompt. */
 const isCardMissing = (request: PendingRequest) =>
-  request.kind === "user_input" ? !request.questions : !request.prompt && !request.reason;
+  request.kind === "user_input" ? !request.questions : !request.prompt;
 
 export async function runWatcher(deps: WatcherDeps): Promise<void> {
   const { store } = deps;
@@ -53,8 +55,13 @@ export async function runWatcher(deps: WatcherDeps): Promise<void> {
       let closed = false;
       let threads: Parameters<Parameters<WatchedEngine["watchShell"]>[0]>[0] = [];
       const busy = new Set<string>();
+      const retries = new Map<string, number>();
 
-      const decide = async (threadId: string, first: PendingRequest): Promise<Outcome | null> => {
+      const decide = async (
+        threadId: string,
+        first: PendingRequest,
+        canRetry: boolean,
+      ): Promise<Outcome | null> => {
         const thread = threads.find((t) => t.id === threadId);
         if (!thread) return null;
         const step = firstStep(store.config(), {
@@ -89,9 +96,11 @@ export async function runWatcher(deps: WatcherDeps): Promise<void> {
             return { action: "left-for-user", reason: step.why };
           case "judge": {
             const config = store.config();
-            const { verdict, reason } = isCardMissing(first)
-              ? { verdict: "UNSURE" as const, reason: "The request came without a text to judge" }
+            const judgement: Judgement = isCardMissing(first)
+              ? { verdict: "UNSURE", reason: "The request came without a text to judge" }
               : await deps.judge(engine, config.judge, { criteria: step.criteria, ...first });
+            const { verdict, reason } = judgement;
+            if (judgement.failed && canRetry) throw new Error(reason);
             const next = afterVerdict(config, verdict);
             if (next.do === "leave")
               return { action: "left-for-user", verdict, reason: reason || next.why };
@@ -134,10 +143,12 @@ export async function runWatcher(deps: WatcherDeps): Promise<void> {
             ...line,
           });
         };
+        const tried = retries.get(found.requestId) ?? 0;
+        const retryWait = RETRY_WAITS_MS[tried];
         try {
           const request = await withCard(threadId, found);
           if (!request) return;
-          const outcome = await decide(threadId, request);
+          const outcome = await decide(threadId, request, retryWait !== undefined);
           if (!outcome || isStale()) return;
           const result = outcome.send
             ? await engine.respond(threadId, found.requestId, outcome.send)
@@ -145,11 +156,20 @@ export async function runWatcher(deps: WatcherDeps): Promise<void> {
           log(
             result === "ok"
               ? outcome
-              : { action: "left-for-user", reason: "Already answered by someone else" },
+              : {
+                  action: "left-for-user",
+                  reason: "Already answered elsewhere, or by an earlier try",
+                },
             request.prompt,
           );
         } catch (error) {
-          if (!closed) log({ action: "error", reason: messageOf(error) }, found.prompt);
+          if (closed) return;
+          if (retryWait === undefined) {
+            log({ action: "error", reason: messageOf(error) }, found.prompt);
+            return;
+          }
+          retries.set(found.requestId, tried + 1);
+          await deps.sleep(retryWait);
         }
       };
 
