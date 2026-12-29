@@ -5,8 +5,11 @@ import { DEFAULT_CONFIG, setThread, type GodModeConfig, type GodModeStatus } fro
 import { GodmodeHostError, type GodmodeHost, type HostState } from "./godmodeHost";
 import {
   createGodmodeStore,
+  draftGeneralCriteria,
   enabledThreadState,
   GENERAL_CRITERIA,
+  joinStores,
+  sharedValue,
   threadNeedsWatcher,
   threadState,
   viewOf,
@@ -321,4 +324,61 @@ it("marks only a thread that is on in the list, and keeps the mark while the mac
   await store.refresh();
   expect([mark("t1"), mark("t2")]).toEqual(["on", null]);
   expect([mark("t1", false), mark("t2", false)]).toEqual(["unknown", null]);
+});
+
+const twoStores = () => {
+  const saves: [GodModeConfig, GodModeConfig] = [DEFAULT_CONFIG, DEFAULT_CONFIG];
+  const stores = saves.map((_, i) =>
+    createGodmodeStore(
+      {
+        ...host,
+        readConfig: async () => saves[i]!,
+        updateConfig: async (change) => (saves[i] = change(saves[i]!)),
+      },
+      () => false,
+    ),
+  );
+  return { saves, stores, joined: joinStores(stores) };
+};
+it("joins machines into one snapshot that changes only when one of them does", async () => {
+  const { stores, joined } = twoStores();
+  let calls = 0;
+  const stop = joined.subscribe(() => calls++);
+  const first = joined.getSnapshot();
+  expect(joined.getSnapshot()).toBe(first);
+  await stores[1]!.refresh();
+  expect(calls).toBeGreaterThan(0);
+  expect(joined.getSnapshot()).not.toBe(first);
+  expect(joined.getSnapshot()[1]!.config).toEqual(DEFAULT_CONFIG);
+  stop();
+  calls = 0;
+  await stores[0]!.refresh();
+  expect(calls).toBe(0);
+});
+it("shows a value only when all machines have it", () => {
+  expect(sharedValue([1, 1])).toEqual({ mixed: false, value: 1 });
+  expect(sharedValue([1, 2]).mixed).toBe(true);
+  expect(
+    sharedValue([
+      { instanceId: "codex", model: "a" },
+      { instanceId: "codex", model: "a" },
+    ]).mixed,
+  ).toBe(false);
+});
+it("saves general criteria on every machine, and a cleared field never removes criteria that differ", async () => {
+  const { saves, stores } = twoStores();
+  saves[0] = { ...DEFAULT_CONFIG, generalCriteria: "never push" };
+  await Promise.all(stores.map((each) => each.refresh()));
+  const save = () => Promise.all(stores.map((each) => each.saveCriteria(GENERAL_CRITERIA)));
+  const criteria = () => saves.map((config) => config.generalCriteria);
+  draftGeneralCriteria(stores, "x");
+  draftGeneralCriteria(stores, " ");
+  await save();
+  expect(criteria()).toEqual(["never push", ""]);
+  draftGeneralCriteria(stores, "only git commit");
+  await save();
+  expect(criteria()).toEqual(["only git commit", "only git commit"]);
+  draftGeneralCriteria(stores, "");
+  await save();
+  expect(criteria()).toEqual(["", ""]);
 });

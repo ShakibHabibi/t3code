@@ -3,7 +3,8 @@ import { isThreadRunWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as DateTime from "effect/DateTime";
-import { useEffect, useSyncExternalStore } from "react";
+import * as Equal from "effect/Equal";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { readThreadShell } from "~/state/entities";
 import { useEnvironmentConnectedWithConfig } from "~/state/environments";
@@ -279,6 +280,10 @@ export function createGodmodeStore(host: GodmodeHost, needsWatcher: NeedsWatcher
 
     change,
     setDraft: (key: string, text: string) => set({ drafts: { ...snapshot.drafts, [key]: text } }),
+    dropDraft(key: string) {
+      const { [key]: _dropped, ...drafts } = snapshot.drafts;
+      set({ drafts });
+    },
     async saveCriteria(key: string) {
       const draft = snapshot.drafts[key];
       if (draft === undefined) return null;
@@ -302,9 +307,44 @@ export function createGodmodeStore(host: GodmodeHost, needsWatcher: NeedsWatcher
 
 export type GodmodeStore = ReturnType<typeof createGodmodeStore>;
 
+/** What several machines agree on. While they differ, `value` is only the first machine's. */
+export function sharedValue<A>(values: readonly [A, ...A[]]): { mixed: boolean; value: A } {
+  const [value, ...others] = values;
+  return { mixed: others.some((other) => !Equal.equals(other, value)), value };
+}
+
+export const generalCriteriaOf = ({ config, drafts }: GodmodeSnapshot) =>
+  drafts[GENERAL_CRITERIA] ?? config?.generalCriteria ?? "";
+
+/** No criteria means that everything is approved, so an empty field may not stand for "Mixed". */
+export function draftGeneralCriteria(stores: readonly GodmodeStore[], text: string) {
+  const saved = new Set(stores.map((store) => store.getSnapshot().config?.generalCriteria));
+  for (const store of stores) {
+    if (saved.size > 1 && text.trim() === "") store.dropDraft(GENERAL_CRITERIA);
+    else store.setDraft(GENERAL_CRITERIA, text);
+  }
+}
+
+export function joinStores(stores: readonly GodmodeStore[]) {
+  let joined: readonly GodmodeSnapshot[] = [];
+  return {
+    stores,
+    subscribe(listener: () => void) {
+      const stops = stores.map((store) => store.subscribe(listener));
+      return () => stops.forEach((stop) => stop());
+    },
+    getSnapshot() {
+      const next = stores.map((store) => store.getSnapshot());
+      if (next.length !== joined.length || next.some((snapshot, i) => snapshot !== joined[i]))
+        joined = next;
+      return joined;
+    },
+  };
+}
+
 const stores = new Map<EnvironmentId, GodmodeStore>();
 
-function useWatchedStore(environmentId: EnvironmentId) {
+function storeFor(environmentId: EnvironmentId) {
   let store = stores.get(environmentId);
   if (!store) {
     store = createGodmodeStore(godmodeHost(environmentId), (threadId, idleStoppedAt) => {
@@ -313,6 +353,11 @@ function useWatchedStore(environmentId: EnvironmentId) {
     });
     stores.set(environmentId, store);
   }
+  return store;
+}
+
+function useWatchedStore(environmentId: EnvironmentId) {
+  const store = storeFor(environmentId);
   const connected = useEnvironmentConnectedWithConfig(environmentId);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the machine's files while it is connected
   useEffect(() => (connected ? store.watch() : undefined), [connected, store]);
@@ -323,6 +368,13 @@ export function useGodmode(environmentId: EnvironmentId) {
   const { connected, store } = useWatchedStore(environmentId);
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   return { ...viewOf(snapshot, connected), connected, store };
+}
+
+/** For connected machines. The list may not change while the component is mounted. */
+export function useGodmodes(environmentIds: readonly EnvironmentId[]) {
+  const [joined] = useState(() => joinStores(environmentIds.map(storeFor)));
+  const snapshots = useSyncExternalStore(joined.subscribe, joined.getSnapshot);
+  return { stores: joined.stores, snapshots };
 }
 
 /** For lists: renders again only when this thread's state changes. */

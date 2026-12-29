@@ -262,7 +262,7 @@ export function GodModeThreadPanel({ threadRef }: { readonly threadRef: ScopedTh
 
       <Link
         to="/settings/god-mode"
-        search={{ environmentId }}
+        search={{ machine: environmentId }}
         className="text-muted-foreground text-xs underline underline-offset-4 hover:text-foreground"
       >
         <T>God mode settings</T>

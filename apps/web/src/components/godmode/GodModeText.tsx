@@ -34,12 +34,12 @@ export function useGodmodeErrorText(): (reason: GodmodeHostError["reason"]) => s
 export function useGodmodeFailureToast() {
   const gt = useGT();
   const errorText = useGodmodeErrorText();
-  return (error: GodmodeHostError | null) => {
+  return (error: GodmodeHostError | null, machine?: string) => {
     if (error === null) return;
     toastManager.add(
       stackedThreadToast({
         type: "error",
-        title: gt`God mode`,
+        title: machine === undefined ? gt`God mode` : gt`God mode on ${{ machine }}`,
         description: errorText(error.reason),
       }),
     );
