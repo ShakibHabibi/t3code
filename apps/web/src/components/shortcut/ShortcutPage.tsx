@@ -6,11 +6,14 @@ import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { SidebarInset } from "~/components/ui/sidebar";
 import { isElectron } from "~/env";
+import { cn } from "~/lib/utils";
 
 import { PullRequestListGhost } from "../pullRequest/PullRequestGhosts";
 import { ShortcutErrorNotice } from "./ShortcutErrorNotice";
 import { ShortcutSetup } from "./ShortcutSetup";
 import { ShortcutStoryListView } from "./ShortcutStoryListView";
+import { ShortcutStoryPanel } from "./ShortcutStoryPanel";
+import { toIssueEntry } from "./shortcutConvert";
 import type { ShortcutSearch } from "./shortcutSearch.logic";
 import { connectShortcut, useShortcutConnection } from "./shortcutSession";
 
@@ -24,13 +27,24 @@ export function ShortcutPage() {
     options: { readonly replace?: boolean } = {},
   ) => void navigate({ search: { ...search, ...patch }, ...options });
 
+  const session = connection.status === "ready" ? connection.session : null;
+  const openStory = session && search.story ? { session, id: Number(search.story) } : null;
+  const seed = openStory?.session.list
+    .getSnapshot()
+    .stories.find((story) => story.id === openStory.id);
+
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="relative flex min-h-0 flex-1">
-        <div className="@container/story-list flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
+        <div
+          className={cn(
+            "@container/story-list flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background",
+            openStory && "max-lg:hidden",
+          )}
+        >
           <WorkspacePageHeader
             electron={isElectron}
-            reserveNativeControls
+            reserveNativeControls={openStory === null}
             className="relative bg-background"
           >
             <WorkspaceBreadcrumb ariaLabel={gt`Shortcut breadcrumb`}>
@@ -69,6 +83,20 @@ export function ShortcutPage() {
             </WorkspacePageContainer>
           )}
         </div>
+        {openStory ? (
+          <aside
+            aria-label={gt`Story`}
+            className="min-h-0 w-full shrink-0 border-border bg-background lg:w-1/2 lg:max-w-3xl lg:border-l"
+          >
+            <ShortcutStoryPanel
+              key={openStory.id}
+              session={openStory.session}
+              storyId={openStory.id}
+              seed={seed ? toIssueEntry(seed, openStory.session.context) : null}
+              onClose={() => updateSearch({ story: undefined })}
+            />
+          </aside>
+        ) : null}
       </div>
     </SidebarInset>
   );

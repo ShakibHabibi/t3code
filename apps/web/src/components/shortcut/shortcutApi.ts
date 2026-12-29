@@ -18,6 +18,7 @@ import {
 const BASE = "https://api.app.shortcut.com/api/v4";
 const MEDIA_ORIGIN = "https://media.app.shortcut.com";
 const STORY_PAGE_SIZE = 50;
+const COMMENT_PAGE_SIZE = 50;
 const LOOKUP_PAGE_SIZE = 100;
 const MAX_LOOKUP_PAGES = 20;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -200,7 +201,9 @@ export function createShortcutClient(deps: {
       page(
         ShortcutComment,
         `/stories/${id}/comments`,
-        cursor ? { cursor } : { limit: String(LOOKUP_PAGE_SIZE) },
+        cursor
+          ? { cursor }
+          : { limit: String(COMMENT_PAGE_SIZE), order_by: "position", order_dir: "desc" },
       ),
     createComment: (id: number, text: string) =>
       single(ShortcutComment, `/stories/${id}/comments`, { method: "POST", body: { text } }),

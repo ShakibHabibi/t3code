@@ -17,7 +17,7 @@ import type {
 } from "./shortcutTypes";
 
 export interface ShortcutSession {
-  readonly client: ShortcutClient;
+  readonly api: ShortcutClient;
   readonly me: ShortcutIdentity;
   readonly canEdit: boolean;
   readonly canComment: boolean;
@@ -45,19 +45,19 @@ interface Named {
 const byName = (left: Named, right: Named) => (left.name ?? "").localeCompare(right.name ?? "");
 
 async function openSession(): Promise<ShortcutSession> {
-  const client = createShortcutClient({
+  const api = createShortcutClient({
     getToken,
     fetch: (input, init) => globalThis.fetch(input, init),
   });
-  const me = await client.whoami();
+  const me = await api.whoami();
   const [members, labels, states, teams] = await Promise.all([
-    client.listMembers(),
-    client.listLabels(),
-    client.listWorkflowStates(),
-    client.listTeams(),
+    api.listMembers(),
+    api.listLabels(),
+    api.listWorkflowStates(),
+    api.listTeams(),
   ]);
   return {
-    client,
+    api,
     me,
     canEdit: me.scopes.some((scope) => EDIT_SCOPES.has(scope)),
     canComment: me.scopes.some((scope) => COMMENT_SCOPES.has(scope)),
@@ -72,7 +72,7 @@ async function openSession(): Promise<ShortcutSession> {
       members: members.filter((member) => !member.disabled).toSorted(byName),
       teams: teams.toSorted(byName),
     },
-    list: createStoryList({ load: client.listStories }),
+    list: createStoryList({ load: api.listStories }),
   };
 }
 
