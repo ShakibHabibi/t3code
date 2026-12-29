@@ -23,7 +23,6 @@ export interface ShortcutContext {
   readonly members: ReadonlyMap<string, ShortcutMember>;
   readonly labels: ReadonlyMap<number, ShortcutLabel>;
   readonly states: ReadonlyArray<ShortcutWorkflowState>;
-  readonly imageUrl: (url: string) => string;
 }
 
 const TRACKER = IssueTrackerKind.make("shortcut");
@@ -31,13 +30,6 @@ const TRACKER = IssueTrackerKind.make("shortcut");
 const PROJECT_ID = ProjectId.make("shortcut");
 export const SHORTCUT_ENVIRONMENT_ID = EnvironmentId.make("shortcut");
 const UNKNOWN_DATE = new Date(0).toISOString();
-
-const MEDIA_IMAGE =
-  /(!\[[^\]]*\]\(\s*<?|<img\b[^>]*?\bsrc=["'])(https:\/\/media\.app\.shortcut\.com\/[^\s)>"']+)/gi;
-
-/** Links stay as they are: they open in a browser, whose history would keep the token. */
-export const withImageAccess = (markdown: string, imageUrl: (url: string) => string): string =>
-  markdown.replace(MEDIA_IMAGE, (_match, before: string, url: string) => before + imageUrl(url));
 
 export function toIssueActor(
   person: { readonly id: string; readonly name?: string | undefined },
@@ -106,7 +98,7 @@ export const toIssueEntry = (
 export const toIssueComment = (comment: ShortcutComment, ctx: ShortcutContext): IssueComment => ({
   id: String(comment.id ?? `${comment.created_at}`),
   author: comment.author ? toIssueActor(comment.author, ctx.members) : null,
-  body: withImageAccess(comment.text ?? "", ctx.imageUrl),
+  body: comment.text ?? "",
   createdAt: comment.created_at ?? UNKNOWN_DATE,
   url: comment.app_url ?? null,
 });
@@ -138,7 +130,7 @@ export function toIssueDetail(
       issueState(state.name, state.type === "done"),
     ),
     viewer: null,
-    body: withImageAccess(story.description ?? "", ctx.imageUrl),
+    body: story.description ?? "",
     comments: comments
       .filter((comment) => !comment.deleted)
       .map((comment) => toIssueComment(comment, ctx))

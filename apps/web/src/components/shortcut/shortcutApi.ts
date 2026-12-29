@@ -165,6 +165,15 @@ export function createShortcutClient(deps: {
     return items;
   }
 
+  function imageUrl(url: string): string {
+    const token = deps.getToken();
+    if (token === null || !URL.canParse(url)) return url;
+    const parsed = new URL(url);
+    if (parsed.origin !== MEDIA_ORIGIN) return url;
+    parsed.searchParams.set("token", token);
+    return parsed.toString();
+  }
+
   return {
     whoami,
     listStories(query: StoryListQuery, cursor?: string): Promise<Page<ShortcutStorySlim>> {
@@ -201,13 +210,19 @@ export function createShortcutClient(deps: {
     listLabels: () => everyPage(ShortcutLabel, "/labels"),
     listMembers: () => everyPage(ShortcutMember, "/members"),
     listTeams: () => everyPage(ShortcutTeam, "/teams"),
-    imageUrl(url: string): string {
-      const token = deps.getToken();
-      if (token === null || !URL.canParse(url)) return url;
-      const parsed = new URL(url);
-      if (parsed.origin !== MEDIA_ORIGIN) return url;
-      parsed.searchParams.set("token", token);
-      return parsed.toString();
+    imageUrl,
+    /** The image itself, so its address with the token stays out of the page. */
+    async fetchImage(url: string): Promise<Blob> {
+      const response = await deps
+        .fetch(imageUrl(url), {
+          credentials: "omit",
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        })
+        .catch(() => {
+          throw new ShortcutApiError({ kind: "network" });
+        });
+      if (!response.ok) throw errorForResponse(response);
+      return response.blob();
     },
   };
 }

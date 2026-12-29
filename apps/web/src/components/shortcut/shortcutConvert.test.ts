@@ -19,7 +19,6 @@ const ctx: ShortcutContext = {
     { id: 11, name: "To do", type: "unstarted", position: 1, workflow: { id: 1, name: "Dev" } },
     { id: 21, name: "Idea", type: "backlog", position: 1, workflow: { id: 2, name: "Design" } },
   ],
-  imageUrl: (url) => `${url}?token=T`,
 };
 const story = (overrides: Partial<ShortcutStory> = {}): ShortcutStory => ({
   id: 25909,
@@ -89,28 +88,21 @@ it("names members by mention name, or by id when unknown", () => {
     ["u-9", "Gone"],
   ]);
 });
-it("puts the token on images but not on links, which open in a browser", () => {
-  const body = toIssueDetail(
-    story({ description: `![a](${MEDIA}) <img src="${MEDIA}"> [file](${MEDIA}) ${MEDIA}` }),
-    [],
-    ctx,
-  ).body;
-  expect(body).toBe(
-    `![a](${MEDIA}?token=T) <img src="${MEDIA}?token=T"> [file](${MEDIA}) ${MEDIA}`,
-  );
+it("leaves media addresses as they are, so no token reaches the text or an edit", () => {
+  const description = `![a](${MEDIA})`;
+  expect(toIssueDetail(story({ description }), [], ctx).body).toBe(description);
 });
 it("skips deleted comments and shows the rest oldest first", () => {
   const { comments } = toIssueDetail(
     story(),
     [
-      comment({ id: 3, created_at: "2026-01-05T00:00:00Z", text: `![x](${MEDIA})` }),
+      comment({ id: 3, created_at: "2026-01-05T00:00:00Z" }),
       comment({ id: 2, deleted: true }),
       comment({ id: 1 }),
     ],
     ctx,
   );
   expect(comments.map(({ id }) => id)).toEqual(["1", "3"]);
-  expect(comments[1]!.body).toContain("token=T");
 });
 it("lists the states of the story's own workflow in order", () => {
   expect(toIssueDetail(story(), [], ctx).states.map(({ name }) => name)).toEqual(["To do", "Done"]);

@@ -158,6 +158,13 @@ it("adds the token to https media image addresses only", () => {
   ])
     expect(client.imageUrl(other)).toBe(other);
 });
+it("reads an image with the token in its address and no Authorization header", async () => {
+  replies.push(() => new Response("png", { headers: { "Content-Type": "image/png" } }));
+  const blob = await client.fetchImage("https://media.app.shortcut.com/a.png");
+  expect(blob.type).toBe("image/png");
+  expect(calls[0]!.url).toBe("https://media.app.shortcut.com/a.png?token=sct_rw_test");
+  expect(calls[0]!.headers).toEqual({});
+});
 it("fails as unauthorized when there is no token, without a request", async () => {
   token = null;
   await expect(client.whoami()).rejects.toMatchObject({ kind: "unauthorized" });
