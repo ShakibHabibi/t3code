@@ -57,5 +57,8 @@ export function afterVerdict(
 ): { do: "accept" } | { do: "decline" } | { do: "leave"; why: string } {
   if (verdict === "APPROVE") return { do: "accept" };
   if (config.onViolation === "decline") return { do: "decline" };
-  return { do: "leave", why: verdict === "DECLINE" ? "Breaks the criteria" : "The judge is unsure" };
+  return {
+    do: "leave",
+    why: verdict === "DECLINE" ? "Breaks the criteria" : "The judge is unsure",
+  };
 }
