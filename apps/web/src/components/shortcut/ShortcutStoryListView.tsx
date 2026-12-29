@@ -93,6 +93,7 @@ export function ShortcutStoryListView({
               // Explicit clears replace the old filters; the selected story stays open.
               onSearch({
                 status: view.status,
+                state: view.state,
                 who: view.who,
                 q: view.q,
                 label: view.label,

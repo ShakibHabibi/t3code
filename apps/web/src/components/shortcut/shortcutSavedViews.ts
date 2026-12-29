@@ -12,7 +12,11 @@ function normalize(stored: ShortcutListPreferences): ShortcutListPreferences {
 
 const key = (preferences: ShortcutListPreferences) => {
   const normalized = normalize(preferences);
-  return JSON.stringify({ ...normalized, label: normalized.label?.toSorted() });
+  return JSON.stringify({
+    ...normalized,
+    label: normalized.label?.toSorted(),
+    state: normalized.state?.toSorted(),
+  });
 };
 
 export const SHORTCUT_SAVED_VIEWS = {

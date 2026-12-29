@@ -57,6 +57,7 @@ const VISIBLE_CHOICES = 100;
 interface Choice {
   readonly value: string;
   readonly label: string;
+  readonly detail?: string | undefined;
 }
 
 function ChoiceSubmenu({
@@ -64,6 +65,7 @@ function ChoiceSubmenu({
   label,
   searchLabel,
   summary,
+  presets,
   choices,
   selected,
   onToggle,
@@ -72,6 +74,8 @@ function ChoiceSubmenu({
   label: string;
   searchLabel: string;
   summary: string;
+  /** Broad choices above the list, each one instead of it. */
+  presets?: ReactNode;
   choices: ReadonlyArray<Choice>;
   selected: ReadonlyArray<string>;
   onToggle: (value: string, checked: boolean) => void;
@@ -97,6 +101,7 @@ function ChoiceSubmenu({
             aria-label={searchLabel}
           />
           <MenuPrimitive.List>
+            {needle ? null : presets}
             {matching.length === 0 ? (
               <MenuItem disabled>
                 <T>Nothing matches that.</T>
@@ -111,6 +116,11 @@ function ChoiceSubmenu({
                 <span className="min-w-0 flex-1 truncate" dir={textDirection(choice.label)}>
                   {choice.label}
                 </span>
+                {choice.detail ? (
+                  <span className="max-w-32 truncate text-xs text-muted-foreground">
+                    {choice.detail}
+                  </span>
+                ) : null}
               </MenuCheckboxItem>
             ))}
             {matching.length > VISIBLE_CHOICES ? (
@@ -137,8 +147,23 @@ export function ShortcutFiltersMenu({
   const gt = useGT();
   const resolve = useMessages();
   const labels = search.label ?? [];
+  const chosenStates = search.state ?? [];
+  const statuses = resolveFilterOptions(STATUS_OPTIONS, resolve);
+  const manyWorkflows = new Set(names.states.map((state) => state.workflow?.id)).size > 1;
+  const states = names.states
+    .toSorted(
+      (left, right) =>
+        (left.workflow?.id ?? 0) - (right.workflow?.id ?? 0) ||
+        (left.position ?? 0) - (right.position ?? 0),
+    )
+    .map((state) => ({
+      value: String(state.id),
+      label: state.name.trim(),
+      detail: manyWorkflows ? state.workflow?.name : undefined,
+    }));
   const count = [
-    search.status !== "open",
+    search.status !== "open" && chosenStates.length === 0,
+    ...chosenStates,
     search.who !== "all",
     search.owner,
     search.team,
@@ -166,11 +191,38 @@ export function ShortcutFiltersMenu({
         ) : null}
       </MenuTrigger>
       <MenuPopup align="end" side="bottom">
-        <PullRequestFilterRadioSubmenu
+        <ChoiceSubmenu
+          icon={<CircleDotIcon aria-hidden className="size-3.5" />}
           label={gt({ context: "story state filter" })`State`}
-          value={search.status}
-          options={resolveFilterOptions(STATUS_OPTIONS, resolve)}
-          onChange={(status) => onChange({ status })}
+          searchLabel={gt`Search states`}
+          summary={
+            chosenStates.length > 0
+              ? chosenStates.map((id) => labelOf(states, String(id))).join(", ")
+              : (statuses.find(({ value }) => value === search.status)?.label ?? "")
+          }
+          presets={
+            <>
+              {statuses.map(({ value, label }) => (
+                <MenuCheckboxItem
+                  key={value}
+                  checked={chosenStates.length === 0 && search.status === value}
+                  onCheckedChange={() => onChange({ status: value, state: undefined })}
+                >
+                  {label}
+                </MenuCheckboxItem>
+              ))}
+              <MenuSeparator />
+            </>
+          }
+          choices={states}
+          selected={chosenStates.map(String)}
+          onToggle={(value, checked) => {
+            const id = Number(value);
+            const next = checked
+              ? [...chosenStates, id]
+              : chosenStates.filter((held) => held !== id);
+            onChange({ state: next.length > 0 ? next : undefined });
+          }}
         />
         <PullRequestFilterRadioSubmenu
           label={gt`Involvement`}

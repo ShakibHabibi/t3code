@@ -190,6 +190,7 @@ export function createShortcutClient(deps: {
       params.order_by = query.orderBy;
       params.order_dir = "desc";
       if (query.stateTypes?.length) params.workflow_state_types = query.stateTypes.join(",");
+      if (query.stateId !== undefined) params.workflow_state_id = String(query.stateId);
       if (query.ownerIds?.length) params.owner_ids = query.ownerIds.join(",");
       if (query.requesterId) params.requester_id = query.requesterId;
       if (query.teamIds?.length) params.team_ids = query.teamIds.join(",");

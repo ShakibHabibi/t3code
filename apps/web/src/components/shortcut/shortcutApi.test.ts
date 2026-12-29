@@ -82,6 +82,10 @@ it("sends filters as comma-separated lists", async () => {
     label_ids: "4,5",
   });
 });
+it("sends one workflow state", async () => {
+  await client.listStories({ orderBy: "updated_at", stateId: 9 });
+  expect(params().workflow_state_id).toBe("9");
+});
 it("uses the search endpoint when there is search text", async () => {
   await client.listStories({ search: "login bug", orderBy: "updated_at" });
   expect(calls[0]!.url).toContain("/stories/search?");

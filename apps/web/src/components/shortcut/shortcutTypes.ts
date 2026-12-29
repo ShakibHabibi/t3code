@@ -98,6 +98,9 @@ export interface StoryListQuery {
   /** Goes to the search endpoint, which takes no other filter. */
   readonly search?: string;
   readonly stateTypes?: ReadonlyArray<StoryStateType>;
+  /** Chosen workflow states. `loadStoriesByState` reads them one by one. */
+  readonly states?: ReadonlyArray<{ readonly id: number; readonly name: string }>;
+  readonly stateId?: number;
   readonly ownerIds?: ReadonlyArray<string>;
   readonly requesterId?: string;
   readonly teamIds?: ReadonlyArray<string>;

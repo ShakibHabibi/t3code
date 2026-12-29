@@ -9,12 +9,14 @@ import {
 import type { ShortcutContext } from "./shortcutConvert";
 import { shortcutFetch } from "./shortcutFetch";
 import { createStoryList, type StoryList } from "./shortcutStoryList";
+import { loadStoriesByState } from "./storiesByState";
 import { clearToken, getToken } from "./shortcutToken";
 import type {
   ShortcutIdentity,
   ShortcutLabel,
   ShortcutMember,
   ShortcutTeam,
+  ShortcutWorkflowState,
 } from "./shortcutTypes";
 
 export interface ShortcutSession {
@@ -27,6 +29,7 @@ export interface ShortcutSession {
     readonly labels: ReadonlyArray<ShortcutLabel>;
     readonly members: ReadonlyArray<ShortcutMember>;
     readonly teams: ReadonlyArray<ShortcutTeam>;
+    readonly states: ReadonlyArray<ShortcutWorkflowState>;
   };
   readonly list: StoryList;
 }
@@ -72,8 +75,9 @@ async function openSession(): Promise<ShortcutSession> {
       labels: labels.toSorted(byName),
       members: members.filter((member) => !member.disabled).toSorted(byName),
       teams: teams.toSorted(byName),
+      states,
     },
-    list: createStoryList({ load: api.listStories }),
+    list: createStoryList({ load: loadStoriesByState(api.listStories) }),
   };
 }
 

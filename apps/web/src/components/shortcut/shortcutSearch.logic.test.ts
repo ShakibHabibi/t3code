@@ -10,6 +10,7 @@ const names = {
   ],
   members: [{ id: "m-2", mention_name: "ana" }],
   teams: [{ id: "t-1", name: "Core Apps" }],
+  states: [{ id: 9, name: "In QA" }],
 };
 
 it("uses defaults for an empty URL", () => {
@@ -38,6 +39,18 @@ it("reads a number, which is how the router parses a numeric value", () => {
 it("accepts one label or many", () => {
   expect(shortcutSearchFromUrl({ label: "bug" }).label).toEqual(["bug"]);
   expect(shortcutSearchFromUrl({ label: ["bug", "ios", "bug"] }).label).toEqual(["bug", "ios"]);
+});
+
+it("reads chosen workflow states, once each, and drops what is not an id", () => {
+  expect(shortcutSearchFromUrl({ state: 9 }).state).toEqual([9]);
+  expect(shortcutSearchFromUrl({ state: [9, "8", 9, "x", -1, 1.5] }).state).toEqual([9, 8]);
+});
+it("lets chosen workflow states replace open and done", () => {
+  const query = toStoryListQuery({ status: "open", who: "all", state: [9] }, me, names);
+  expect(query).toEqual({ orderBy: "updated_at", states: [{ id: 9, name: "In QA" }] });
+  expect(
+    toStoryListQuery({ status: "open", who: "all", state: [9], q: "login" }, me, names),
+  ).toEqual({ orderBy: "updated_at", search: "login", states: [{ id: 9, name: "In QA" }] });
 });
 
 it("maps open to the three open state types", () => {

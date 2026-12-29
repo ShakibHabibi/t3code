@@ -6,6 +6,7 @@ import { ShortcutApiError } from "./shortcutApi";
 import { ShortcutCommentComposer } from "./ShortcutCommentComposer";
 import { ShortcutDescriptionEditor } from "./ShortcutDescriptionEditor";
 import { ShortcutErrorNotice } from "./ShortcutErrorNotice";
+import { ShortcutFiltersMenu } from "./ShortcutFiltersMenu";
 import { getToken, setToken } from "./shortcutToken";
 
 it("keeps an unsent comment when the story closes, and drops it once it is posted", async () => {
@@ -64,4 +65,39 @@ it("offers another token when this one lacks a scope", async () => {
   );
   await page.getByRole("button", { name: "Change token" }).click();
   expect(getToken()).toBeNull();
+});
+
+it("filters by the workspace's own states, in board order", async () => {
+  const changes = vi.fn();
+  const workflow = { id: 5, name: "Default" };
+  await using _screen = await render(
+    <ShortcutFiltersMenu
+      search={{ status: "open", who: "all", state: [8] }}
+      names={{
+        labels: [],
+        members: [],
+        teams: [],
+        states: [
+          { id: 9, name: "In QA", position: 2, workflow },
+          { id: 8, name: "In Development", position: 1, workflow },
+        ],
+      }}
+      onChange={changes}
+    />,
+  );
+  await page.getByRole("button", { name: /Filters/ }).click();
+  await page.getByRole("menuitem", { name: /State/ }).click();
+  const items = page.getByRole("menuitemcheckbox");
+  await expect.element(items.nth(4)).toBeVisible();
+  expect(items.elements().map((item) => [item.textContent, item.ariaChecked])).toEqual([
+    ["Open", "false"],
+    ["Done", "false"],
+    ["All", "false"],
+    ["In Development", "true"],
+    ["In QA", "false"],
+  ]);
+  await items.nth(4).click();
+  expect(changes).toHaveBeenLastCalledWith({ state: [8, 9] });
+  await items.nth(1).click();
+  expect(changes).toHaveBeenLastCalledWith({ status: "done", state: undefined });
 });
