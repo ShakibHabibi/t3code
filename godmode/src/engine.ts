@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { JudgeModel } from "./config.ts";
+import { VERDICT_SCHEMA } from "./judgePrompt.ts";
 import type { Rpc } from "./rpc.ts";
+
+export const JUDGE_TAG = "godmode-judge";
 
 export interface ShellThread {
   id: string;
@@ -18,6 +22,9 @@ export interface PendingRequest {
   supportsFeedback: boolean;
   questions?: { id: string; allowsFreeText: boolean }[];
   cwd: string | null;
+  projectPath: string | null;
+  worktreePath: string | null;
+  provider: string;
 }
 export interface Response {
   decision?: "accept" | "decline";
@@ -44,7 +51,8 @@ type ShellItem =
   | { kind: "project.updated"; project: WireProject }
   | { kind: "snapshot-required" };
 interface WireProjection {
-  thread: { projectId: string; worktreePath: string | null };
+  thread: { projectId: string; worktreePath: string | null; providerInstanceId: string };
+  runs: { status: string; output?: { value: unknown } }[];
   runtimeRequests: {
     id: string;
     kind: string;
@@ -52,6 +60,8 @@ interface WireProjection {
     responseCapability: { supportsFeedback?: boolean };
   }[];
   turnItems: {
+    type: string;
+    text?: string;
     requestId?: string;
     prompt?: string;
     reason?: string;
@@ -110,6 +120,8 @@ export function createEngine(rpc: Rpc) {
   const projectRoots = new Map<string, string>();
   const dispatch = (command: Record<string, unknown>) =>
     rpc.call("orchestration.dispatchCommand", { commandId: randomUUID(), ...command });
+  const getProjection = async (threadId: string) =>
+    (await rpc.call("orchestration.getThreadProjection", { threadId })) as WireProjection;
 
   return {
     watchShell(onChange: (threads: ShellThread[]) => void): () => void {
@@ -154,11 +166,9 @@ export function createEngine(rpc: Rpc) {
     },
 
     async pendingFor(threadId: string): Promise<PendingRequest[]> {
-      const projection = (await rpc.call("orchestration.getThreadProjection", {
-        threadId,
-      })) as WireProjection;
-      const cwd =
-        projection.thread.worktreePath ?? projectRoots.get(projection.thread.projectId) ?? null;
+      const projection = await getProjection(threadId);
+      const { projectId, worktreePath, providerInstanceId } = projection.thread;
+      const projectPath = projectRoots.get(projectId) ?? null;
       return projection.runtimeRequests
         .filter((request) => request.status === "pending")
         .map((request) => {
@@ -176,7 +186,10 @@ export function createEngine(rpc: Rpc) {
                 allowsFreeText: q.allowCustomAnswer !== false,
               })),
             }),
-            cwd,
+            cwd: worktreePath ?? projectPath,
+            projectPath,
+            worktreePath,
+            provider: providerInstanceId,
           };
         });
     },
@@ -193,6 +206,49 @@ export function createEngine(rpc: Rpc) {
         if (ALREADY_ANSWERED.test(String(error))) return "already-resolved";
         throw error;
       }
+    },
+
+    async startJudge(threadId: string, model: JudgeModel, text: string): Promise<void> {
+      const origin = { createdBy: "user", creationSource: "web" };
+      const { projectId } = (await rpc.call("projects.ensureScratch", {})) as { projectId: string };
+      await dispatch({
+        type: "thread.create",
+        ...origin,
+        threadId,
+        projectId,
+        title: "God mode judge",
+        modelSelection: model,
+        runtimeMode: "approval-required",
+        // In default mode Claude can run a harmless-looking command without asking.
+        interactionMode: "plan",
+        branch: null,
+        worktreePath: null,
+      });
+      await dispatch({ type: "thread.tag.set", threadId, tag: JUDGE_TAG, tagged: true });
+      await dispatch({
+        type: "message.dispatch",
+        ...origin,
+        threadId,
+        messageId: randomUUID(),
+        text,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        outputSchema: VERDICT_SCHEMA,
+      });
+    },
+
+    async judgeResult(threadId: string): Promise<{ status: string; output: unknown }> {
+      const { runs, turnItems } = await getProjection(threadId);
+      const run = runs.at(-1);
+      const lastMessage = turnItems.findLast((item) => item.type === "assistant_message");
+      return {
+        status: run?.status ?? "pending",
+        output: run?.output ? run.output.value : (lastMessage?.text ?? null),
+      };
+    },
+
+    async deleteThread(threadId: string): Promise<void> {
+      await dispatch({ type: "thread.delete", threadId });
     },
   };
 }

@@ -201,3 +201,43 @@ it("asks for a token with only the two scopes it needs", async () => {
 it("does not repeat the command output when the token cannot be read", async () => {
   await expect(issueToken(async () => "{ secret-ish")).rejects.toThrow(/^(?!.*secret-ish)/);
 });
+
+it("starts a judge in plan mode and tags it before it can act", async () => {
+  answer = (tag) => (tag === "projects.ensureScratch" ? { projectId: "scratch" } : {});
+  await engine.startJudge("j1", { instanceId: "codex", model: "small" }, "message");
+  expect(calls.map((c) => c.payload.type ?? c.tag)).toEqual([
+    "projects.ensureScratch",
+    "thread.create",
+    "thread.tag.set",
+    "message.dispatch",
+  ]);
+  expect(payloads()[1]).toMatchObject({
+    threadId: "j1",
+    projectId: "scratch",
+    modelSelection: { instanceId: "codex", model: "small" },
+    runtimeMode: "approval-required",
+    interactionMode: "plan",
+  });
+  expect(payloads()[2]).toMatchObject({ threadId: "j1", tag: "godmode-judge", tagged: true });
+  expect(payloads()[3]).toMatchObject({ threadId: "j1", text: "message" });
+});
+it("reads the structured output of a judge, else its last message", async () => {
+  projection({
+    runs: [{ status: "completed", output: { value: { verdict: "APPROVE" } } }],
+    turnItems: [],
+  });
+  expect(await engine.judgeResult("j1")).toEqual({
+    status: "completed",
+    output: { verdict: "APPROVE" },
+  });
+  projection({
+    runs: [{ status: "completed" }],
+    turnItems: [
+      { type: "assistant_message", text: "thinking" },
+      { type: "assistant_message", text: "DECLINE: no" },
+    ],
+  });
+  expect((await engine.judgeResult("j1")).output).toBe("DECLINE: no");
+  projection({ runs: [], turnItems: [] });
+  expect(await engine.judgeResult("j1")).toEqual({ status: "pending", output: null });
+});
