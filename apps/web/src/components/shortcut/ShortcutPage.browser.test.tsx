@@ -7,6 +7,8 @@ import { ShortcutCommentComposer } from "./ShortcutCommentComposer";
 import { ShortcutDescriptionEditor } from "./ShortcutDescriptionEditor";
 import { ShortcutErrorNotice } from "./ShortcutErrorNotice";
 import { ShortcutFiltersMenu } from "./ShortcutFiltersMenu";
+import { ShortcutStoryRow } from "./ShortcutStoryRow";
+import { toIssueEntry } from "./shortcutConvert";
 import { getToken, setToken } from "./shortcutToken";
 
 it("keeps an unsent comment when the story closes, and drops it once it is posted", async () => {
@@ -100,4 +102,23 @@ it("filters by the workspace's own states, in board order", async () => {
   expect(changes).toHaveBeenLastCalledWith({ state: [8, 9] });
   await items.nth(1).click();
   expect(changes).toHaveBeenLastCalledWith({ status: "done", state: undefined });
+});
+
+it("names the state of each story in its row", async () => {
+  const select = vi.fn();
+  const context = {
+    workspaceSlug: "eat",
+    members: new Map(),
+    labels: new Map(),
+    states: [{ id: 8, name: "In QA", color: "#ff8800" }],
+  };
+  const entry = toIssueEntry(
+    { id: 1, name: "Fix login", workflow_state: { id: 8, name: "In QA" } },
+    context,
+  );
+  await using _screen = await render(
+    <ShortcutStoryRow entry={entry} selected={false} onSelect={select} />,
+  );
+  await page.getByRole("button", { name: /Fix login.*In QA/ }).click();
+  expect(select).toHaveBeenCalledWith("1");
 });

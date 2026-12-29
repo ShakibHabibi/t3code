@@ -17,7 +17,6 @@ import { Separator } from "~/components/ui/separator";
 import type { Unresolved } from "~/i18n/messages";
 import { useDebouncedValue } from "~/state/queries";
 
-import { IssueRow } from "../issue/IssueRow";
 import { PullRequestCompactFilterMenu } from "../pullRequest/PullRequestCompactFilterMenu";
 import { PullRequestListGhost } from "../pullRequest/PullRequestGhosts";
 import {
@@ -30,6 +29,7 @@ import { ShortcutFiltersMenu } from "./ShortcutFiltersMenu";
 import { SHORTCUT_SAVED_VIEWS } from "./shortcutSavedViews";
 import { clearedFilters, countFilters, type ShortcutSearch } from "./shortcutSearch.logic";
 import type { ShortcutSession } from "./shortcutSession";
+import { ShortcutStoryRow } from "./ShortcutStoryRow";
 import { useShortcutStories } from "./useShortcutStories";
 
 const SEARCH_DEBOUNCE_MS = 300;
@@ -132,12 +132,10 @@ export function ShortcutStoryListView({
             {stories.entries.map((entry, index) => (
               <Fragment key={entry.key}>
                 {index > 0 ? <Separator /> : null}
-                <IssueRow
+                <ShortcutStoryRow
                   entry={entry}
                   selected={entry.key === search.story}
-                  showScope={false}
-                  showTracker={false}
-                  onSelect={(target) => onSearch({ story: target.key })}
+                  onSelect={(story) => onSearch({ story })}
                 />
               </Fragment>
             ))}

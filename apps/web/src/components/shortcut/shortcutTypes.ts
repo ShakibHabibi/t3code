@@ -54,6 +54,7 @@ export const ShortcutWorkflowState = Schema.Struct({
   name: Schema.String,
   type: Schema.optional(Schema.String),
   position: Schema.optional(Schema.Number),
+  color: optionalNull(Schema.String),
   workflow: optionalNull(NamedId),
 });
 export type ShortcutWorkflowState = typeof ShortcutWorkflowState.Type;

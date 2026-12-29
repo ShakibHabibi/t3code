@@ -27,7 +27,6 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 
 import { IssueDetailGhost } from "../issue/IssueDetailGhost";
-import { issueStatePresentation } from "../issue/issuePresentation";
 import { PullRequestDetailTitleRow } from "../pullRequest/PullRequestDetailLayout";
 import { PullRequestEditButton } from "../pullRequest/PullRequestEditButton";
 import { PullRequestMetaRow, PullRequestSection } from "../pullRequest/PullRequestSummaryTab";
@@ -43,7 +42,8 @@ import { ShortcutErrorNotice, useShortcutErrorText } from "./ShortcutErrorNotice
 import { ShortcutPicker } from "./ShortcutPicker";
 import { ShortcutStoryBody } from "./ShortcutStoryBody";
 import { toShortcutApiError } from "./shortcutApi";
-import { workflowStatesOf } from "./shortcutConvert";
+import { storyStateColor, workflowStatesOf } from "./storyStateColor";
+import { StoryStateDot, StoryStateTag } from "./StoryStateTag";
 import type { ShortcutSession } from "./shortcutSession";
 import { type StoryExtras, useShortcutStory } from "./useShortcutStory";
 
@@ -160,12 +160,10 @@ export function ShortcutStoryPanel({
     );
   }
 
-  const state = issueStatePresentation(detail.state);
-  const stateIcon = (
-    <state.Icon aria-hidden className={cn("size-3.5 shrink-0", state.toneClassName)} />
-  );
+  const { states } = session.context;
+  const stateColor = storyStateColor(states, story.workflow_state?.id);
   const { canEdit, canComment } = session;
-  const otherStates = workflowStatesOf(session.context.states, story.workflow?.id).filter(
+  const otherStates = workflowStatesOf(states, story.workflow?.id).filter(
     ({ id }) => id !== story.workflow_state?.id,
   );
   const open = (url: string) => (
@@ -223,39 +221,26 @@ export function ShortcutStoryPanel({
                     />
                   }
                 >
-                  {stateIcon}
+                  <StoryStateDot color={stateColor} />
                   {detail.state.name}
                   <ChevronDownIcon aria-hidden className="size-3" />
                 </MenuTrigger>
                 <MenuPopup align="end">
-                  {otherStates.map(({ id, name, type }) => {
-                    const other = issueStatePresentation({
-                      category: type === "done" ? "closed" : "open",
-                      name,
-                      ...(type === "done" ? { closeReason: "completed" } : {}),
-                    });
-                    return (
-                      <MenuItem
-                        key={id}
-                        onClick={() =>
-                          void save(() => store.setState(id), gt`The state could not be changed`)
-                        }
-                      >
-                        <other.Icon
-                          aria-hidden
-                          className={cn("size-3.5 shrink-0", other.toneClassName)}
-                        />
-                        {name}
-                      </MenuItem>
-                    );
-                  })}
+                  {otherStates.map(({ id, name }) => (
+                    <MenuItem
+                      key={id}
+                      onClick={() =>
+                        void save(() => store.setState(id), gt`The state could not be changed`)
+                      }
+                    >
+                      <StoryStateDot color={storyStateColor(states, id)} />
+                      {name}
+                    </MenuItem>
+                  ))}
                 </MenuPopup>
               </Menu>
             ) : (
-              <span className="flex shrink-0 items-center gap-1 font-medium">
-                {stateIcon}
-                {detail.state.name}
-              </span>
+              <StoryStateTag name={detail.state.name} color={stateColor} />
             )}
             <Button
               size="icon-xs"

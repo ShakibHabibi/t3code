@@ -40,6 +40,8 @@ import {
   type ShortcutSearch,
 } from "./shortcutSearch.logic";
 import type { ShortcutSession } from "./shortcutSession";
+import { storyStateColor } from "./storyStateColor";
+import { StoryStateDot } from "./StoryStateTag";
 
 const STATUS_OPTIONS = [
   { value: "open", label: msg({ context: "story state" })`Open`, Icon: CircleDotIcon },
@@ -62,6 +64,7 @@ interface Choice {
   readonly value: string;
   readonly label: string;
   readonly detail?: string | undefined;
+  readonly color?: string | null;
 }
 
 function ChoiceSubmenu({
@@ -117,14 +120,17 @@ function ChoiceSubmenu({
                 checked={selected.includes(choice.value)}
                 onCheckedChange={(checked) => onToggle(choice.value, checked)}
               >
-                <span className="min-w-0 flex-1 truncate" dir={textDirection(choice.label)}>
-                  {choice.label}
-                </span>
-                {choice.detail ? (
-                  <span className="max-w-32 truncate text-xs text-muted-foreground">
-                    {choice.detail}
+                <span className="flex min-w-0 items-center gap-2">
+                  {choice.color === undefined ? null : <StoryStateDot color={choice.color} />}
+                  <span className="min-w-0 flex-1 truncate" dir={textDirection(choice.label)}>
+                    {choice.label}
                   </span>
-                ) : null}
+                  {choice.detail ? (
+                    <span className="max-w-32 truncate text-xs text-muted-foreground">
+                      {choice.detail}
+                    </span>
+                  ) : null}
+                </span>
               </MenuCheckboxItem>
             ))}
             {matching.length > VISIBLE_CHOICES ? (
@@ -163,6 +169,7 @@ export function ShortcutFiltersMenu({
     .map((state) => ({
       value: String(state.id),
       label: state.name.trim(),
+      color: storyStateColor(names.states, state.id),
       detail: manyWorkflows ? state.workflow?.name : undefined,
     }));
   const count = countFilters(search);

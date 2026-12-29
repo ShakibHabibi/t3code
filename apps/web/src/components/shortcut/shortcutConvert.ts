@@ -17,6 +17,7 @@ import type {
   ShortcutStorySlim,
   ShortcutWorkflowState,
 } from "./shortcutTypes";
+import { storyStateColor, workflowStatesOf } from "./storyStateColor";
 
 export interface ShortcutContext {
   readonly workspaceSlug: string;
@@ -42,15 +43,6 @@ export function toIssueActor(
     avatarUrl: null,
   };
 }
-
-/** Workflow states of one workflow, in board order. */
-export const workflowStatesOf = (
-  states: ReadonlyArray<ShortcutWorkflowState>,
-  workflowId: number | undefined,
-): ReadonlyArray<ShortcutWorkflowState> =>
-  states
-    .filter((state) => state.workflow?.id === workflowId)
-    .toSorted((left, right) => (left.position ?? 0) - (right.position ?? 0));
 
 const issueState = (name: string | undefined, closed: boolean): IssueState => {
   const label = name?.trim() || (closed ? "Done" : "Open");
@@ -85,11 +77,14 @@ function toIssueSummary(story: ShortcutStorySlim, ctx: ShortcutContext): IssueSu
   };
 }
 
+export type ShortcutStoryEntry = EnvironmentIssueEntry & { readonly stateColor: string | null };
+
 export const toIssueEntry = (
   story: ShortcutStorySlim,
   ctx: ShortcutContext,
-): EnvironmentIssueEntry => ({
+): ShortcutStoryEntry => ({
   ...toIssueSummary(story, ctx),
+  stateColor: storyStateColor(ctx.states, story.workflow_state?.id),
   projectId: PROJECT_ID,
   projectTitle: story.team?.name.trim() || ctx.workspaceSlug,
   environmentId: SHORTCUT_ENVIRONMENT_ID,

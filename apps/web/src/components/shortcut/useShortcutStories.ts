@@ -1,15 +1,14 @@
-import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 
 import type { ShortcutApiError } from "./shortcutApi";
-import { toIssueEntry } from "./shortcutConvert";
+import { type ShortcutStoryEntry, toIssueEntry } from "./shortcutConvert";
 import { type ShortcutSearch, toStoryListQuery } from "./shortcutSearch.logic";
 import type { ShortcutSession } from "./shortcutSession";
 
 export interface ShortcutStories {
-  readonly entries: ReadonlyArray<EnvironmentIssueEntry>;
+  readonly entries: ReadonlyArray<ShortcutStoryEntry>;
   readonly total: number;
   readonly isLoading: boolean;
   readonly isLoadingMore: boolean;
