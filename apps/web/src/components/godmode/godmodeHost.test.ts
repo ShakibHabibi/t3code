@@ -1,5 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the tests run the real shell commands
 import * as NodeChildProcess from "node:child_process";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- checks a real archive
+import * as NodeCrypto from "node:crypto";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the tests use a real home folder
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -8,7 +10,13 @@ import * as NodePath from "node:path";
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 
 import { DEFAULT_CONFIG, type GodModeConfig } from "./godmodeConfig";
-import { buildWriteCommands, createGodmodeHost, type GodmodeHostDeps } from "./godmodeHost";
+import {
+  buildInstallNodeCommand,
+  buildWriteCommands,
+  createGodmodeHost,
+  createHomeLookup,
+  type GodmodeHostDeps,
+} from "./godmodeHost";
 
 const NOW = Date.parse("2026-12-29T12:00:00.000Z");
 const at = (time: number) => new Date(time).toISOString();
@@ -62,6 +70,7 @@ beforeEach(() => {
   time = NOW;
   deps = {
     supported: true,
+    t3Home: () => null,
     run: (command) => {
       ran.push(command);
       return shell(command);
@@ -107,9 +116,62 @@ it("reports what the machine has", async () => {
   expect(await host.check()).toMatchObject({ supported: true, installed: null, running: null });
   expect((await host.check()).node).toBe(process.version);
 });
-it("reports node and t3 as missing when they are not there", async () => {
-  deps.run = (command) => shell(command, "/usr/bin:/bin");
-  expect(await host.check()).toMatchObject({ node: null, t3: false, installed: null });
+const NO_NODE_PATH = "/usr/bin:/bin";
+const uname = (flag: string) =>
+  NodeChildProcess.execFileSync("uname", [flag], { encoding: "utf8" }).trim().toLowerCase();
+const nodeArchive = () => {
+  const arch = uname("-m") === "x86_64" ? "x64" : "arm64";
+  const platform = `${uname("-s")}-${arch}`;
+  const name = `node-v24.0.0-${platform}`;
+  const bin = NodePath.join(home, "mirror/v24.0.0", name, "bin");
+  NodeFS.mkdirSync(bin, { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(bin, "node"), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`, {
+    mode: 0o755,
+  });
+  const mirror = NodePath.join(home, "mirror/v24.0.0");
+  NodeChildProcess.execFileSync("tar", ["-czf", `${name}.tar.gz`, name], { cwd: mirror });
+  const archive = NodeFS.readFileSync(NodePath.join(mirror, `${name}.tar.gz`));
+  return {
+    version: "v24.0.0",
+    url: `file://${NodePath.join(home, "mirror").replaceAll(" ", "%20")}`,
+    sums: {
+      [platform]: NodeCrypto.createHash("sha256").update(archive).digest("hex"),
+    },
+  };
+};
+it("installs its own Node.js when the machine has none, then runs with it", async () => {
+  deps.run = (command) => shell(command, NO_NODE_PATH);
+  deps.nodeRelease = nodeArchive();
+  expect(await host.check()).toMatchObject({ node: null, installed: null });
+  await host.install();
+  expect(await host.check()).toMatchObject({ node: process.version, installed: "9.9.9" });
+  await host.start();
+  expect((await host.check()).running).toMatchObject({ connected: true });
+});
+it("does not use a download that is not the expected file", async () => {
+  const release = nodeArchive();
+  const sums = Object.fromEntries(Object.keys(release.sums).map((key) => [key, "0".repeat(64)]));
+  const result = await shell(buildInstallNodeCommand({ ...release, sums }), NO_NODE_PATH);
+  expect(result.exitCode).not.toBe(0);
+  expect(NodeFS.readdirSync(file(""))).toEqual([]);
+});
+it("says so when Node.js cannot be installed", async () => {
+  deps.run = (command) => shell(command, NO_NODE_PATH);
+  deps.nodeRelease = { ...nodeArchive(), sums: {} };
+  await expect(host.install()).rejects.toThrow(/node-failed/);
+});
+it("downloads nothing when the machine has Node.js", async () => {
+  deps.nodeRelease = { ...nodeArchive(), sums: {} };
+  await host.install();
+  expect(NodeFS.existsSync(file("node"))).toBe(false);
+});
+it("tells the watcher which T3 folder the engine uses", async () => {
+  deps.t3Home = () => "/data/it's t3";
+  deps.loadWatcher = async () =>
+    FAKE_WATCHER.replace("connected: true", "connected: true, lastError: process.env.T3CODE_HOME");
+  await host.install();
+  await host.start();
+  expect((await host.check()).lastError).toBe("/data/it's t3");
 });
 it("treats a heartbeat older than 30 seconds as not running, and keeps its error", async () => {
   put("status.json", status({}));
@@ -189,4 +251,21 @@ it("filters the log by thread and skips broken lines", async () => {
   put("log.jsonl", `${line("t1")}\n{ broken\n${line("t2")}\n`);
   expect(await host.readLog("t1")).toHaveLength(1);
   expect(await host.readLog()).toHaveLength(2);
+});
+
+it("asks the machine for its home folder when an older engine does not name it", async () => {
+  let isDown = true;
+  const lookup = createHomeLookup(
+    () => undefined,
+    async (command) => {
+      ran.push(command);
+      return isDown ? { output: "", exitCode: 1 } : shell(command);
+    },
+  );
+  await expect(lookup()).rejects.toThrow(/read-failed/);
+  isDown = false;
+  expect(await Promise.all([lookup(), lookup()])).toEqual([home, home]);
+  expect(await lookup()).toBe(home);
+  expect(ran).toHaveLength(2);
+  expect(await createHomeLookup(() => "/home/me", deps.run)()).toBe("/home/me");
 });

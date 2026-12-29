@@ -97,15 +97,16 @@ export function GodModeThreadPanel({ threadRef }: { readonly threadRef: ScopedTh
   const errorText = useGodmodeErrorText();
   const showFailure = useGodmodeFailureToast();
   const { environmentId, threadId } = threadRef;
-  const { config, running, problem, log, drafts, store } = useGodmode(environmentId);
+  const { config, running, problem, log, drafts, connected, store } = useGodmode(environmentId);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the watcher's files while the panel is open
   useEffect(() => {
+    if (!connected) return;
     const load = () => void Promise.all([store.refresh(), store.loadLog()]);
     load();
     const timer = setInterval(load, REFRESH_MS);
     return () => clearInterval(timer);
-  }, [store]);
+  }, [connected, store]);
 
   if (config === null) {
     return (

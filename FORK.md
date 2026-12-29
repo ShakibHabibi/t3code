@@ -41,8 +41,10 @@ Images in a story are read without the browser cache, so the token in their addr
 ## God mode
 
 1. Open a thread and choose the lightning button in its header, then **God mode settings**.
-2. Choose the machine, then **Install** and **Start**. The machine needs Node.js 20 or newer and the `t3` command on its PATH.
-3. Go back to the thread and switch God mode on.
+2. Choose the machine, then **Install** and **Start**. This works for each Mac or Linux machine in the list, also one you reach over SSH. If the machine has no Node.js 20 or newer, **Install** downloads one for the watcher from nodejs.org into `~/.t3/godmode/`.
+3. Go back to the thread and switch God mode on. You can do that before you send its first message.
+
+The watcher works only while the engine runs. When the app itself started an engine over SSH, T3 stops that engine when you disconnect or quit. For night runs, run `t3 service install` on the machine.
 
 | Criteria                                 | What happens to a permission prompt                             |
 | ---------------------------------------- | --------------------------------------------------------------- |

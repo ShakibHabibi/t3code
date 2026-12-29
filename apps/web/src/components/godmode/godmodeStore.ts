@@ -1,5 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+
+import { useEnvironmentConnectedWithConfig } from "~/state/environments";
 
 import {
   setThread,
@@ -27,8 +29,9 @@ export interface GodmodeSnapshot {
   readonly config: GodModeConfig | null;
   readonly running: GodModeStatus | null;
   readonly lastError: string | null;
-  /** Null until `checkMachine` has run. */
+  /** Null until `checkMachine` has worked. */
   readonly machine: HostState | null;
+  readonly machineProblem: GodmodeHostError | null;
   readonly log: readonly GodModeLogLine[] | "failed" | null;
   readonly busy: GodmodeAction | null;
   readonly problem: GodmodeHostError["reason"] | null;
@@ -47,6 +50,10 @@ export function threadState(
   if (!running) return "not-running";
   return running.connected ? "on" : "not-connected";
 }
+
+/** What was read before a connection was lost says nothing about now. */
+export const viewOf = (snapshot: GodmodeSnapshot, connected: boolean): GodmodeSnapshot =>
+  connected ? snapshot : { ...snapshot, running: null, problem: "disconnected" };
 
 const withCriteria = (config: GodModeConfig, key: string, criteria: string) =>
   key === GENERAL_CRITERIA
@@ -68,6 +75,7 @@ export function createGodmodeStore(host: GodmodeHost) {
     running: null,
     lastError: null,
     machine: null,
+    machineProblem: null,
     log: null,
     busy: null,
     problem: null,
@@ -75,6 +83,7 @@ export function createGodmodeStore(host: GodmodeHost) {
   };
   let loadedAt = Number.NEGATIVE_INFINITY;
   let timer: ReturnType<typeof setInterval> | undefined;
+  let watchers = 0;
   /** The settings on the machine, as far as this page knows. */
   let saved: GodModeConfig | null = null;
   let waiting: ((config: GodModeConfig) => GodModeConfig)[] = [];
@@ -114,11 +123,12 @@ export function createGodmodeStore(host: GodmodeHost) {
     await Promise.all([readConfig(), readStatus()]);
   };
   const checkMachine = async () => {
+    set({ machineProblem: null });
     try {
       const machine = await host.check();
       set({ machine, running: machine.running, lastError: machine.lastError });
     } catch (error) {
-      set({ problem: toHostError(error).reason });
+      set({ machineProblem: toHostError(error) });
     }
   };
 
@@ -167,11 +177,16 @@ export function createGodmodeStore(host: GodmodeHost) {
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) {
       listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    /** Reads the machine now and every 30 seconds, until the last caller stops. */
+    watch() {
+      watchers += 1;
       if (Date.now() - loadedAt >= REFRESH_MS) void refresh();
       timer ??= setInterval(() => void refresh(), REFRESH_MS);
       return () => {
-        listeners.delete(listener);
-        if (listeners.size > 0) return;
+        watchers -= 1;
+        if (watchers > 0) return;
         clearInterval(timer);
         timer = undefined;
       };
@@ -230,5 +245,9 @@ export function useGodmode(environmentId: EnvironmentId) {
     store = createGodmodeStore(godmodeHost(environmentId));
     stores.set(environmentId, store);
   }
-  return { ...useSyncExternalStore(store.subscribe, store.getSnapshot), store };
+  const connected = useEnvironmentConnectedWithConfig(environmentId);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the machine's files while it is connected
+  useEffect(() => (connected ? store.watch() : undefined), [connected, store]);
+  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  return { ...viewOf(snapshot, connected), connected, store };
 }

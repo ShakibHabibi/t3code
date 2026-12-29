@@ -1,8 +1,15 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { beforeEach, expect, it } from "vitest";
-import { createEngine, discoverOrigin, issueToken, t3Home, type ShellThread } from "./engine.ts";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  createEngine,
+  discoverOrigin,
+  findT3,
+  issueToken,
+  t3Home,
+  type ShellThread,
+} from "./engine.ts";
 import type { Rpc } from "./rpc.ts";
 
 type Obj = Record<string, unknown>;
@@ -162,6 +169,18 @@ it("follows the thread list through snapshot, update, patch and removal", () => 
   emit({ kind: "thread.removed", threadId: "a" });
   expect(threads.map((t) => t.id)).toEqual(["b"]);
 });
+it("keeps the threads when a snapshot only adds project details", () => {
+  let threads: ShellThread[] = [];
+  engine.watchShell((list) => void (threads = list));
+  const { emit } = streams[0]!;
+  emit({ kind: "snapshot", snapshot: { projects: [], threads: [shellThread("a")] } });
+  emit({
+    kind: "snapshot",
+    snapshot: { projects: [{ id: "p1", workspaceRoot: "/code/app" }], threads: [] },
+    resolvedRepositoryIdentityRoots: ["/code/app"],
+  });
+  expect(threads.map((t) => t.id)).toEqual(["a"]);
+});
 it("subscribes again when the engine asks for a new snapshot", () => {
   engine.watchShell(() => {});
   streams[0]!.emit({ kind: "snapshot-required" });
@@ -194,14 +213,14 @@ it("asks for a token with only the two scopes it needs", async () => {
   const token = await issueToken(async (cmd, args) => {
     runs.push([cmd, ...args].join(" "));
     return JSON.stringify({ token: "secret", expiresAt: "2027-01-01T00:00:00Z", other: 1 });
-  });
+  }, "/opt/t3");
   expect(runs).toEqual([
-    "t3 auth session issue --scope orchestration:read --scope orchestration:operate --label godmode --json",
+    "/opt/t3 auth session issue --scope orchestration:read --scope orchestration:operate --label godmode --json",
   ]);
   expect(token).toEqual({ token: "secret", expiresAt: "2027-01-01T00:00:00Z" });
 });
 it("does not repeat the command output when the token cannot be read", async () => {
-  await expect(issueToken(async () => "{ secret-ish")).rejects.toThrow(/^(?!.*secret-ish)/);
+  await expect(issueToken(async () => "{ secret-ish", "t3")).rejects.toThrow(/^(?!.*secret-ish)/);
 });
 
 it("starts a judge in plan mode and tags it before it can act", async () => {
@@ -242,4 +261,57 @@ it("reads the structured output of a judge, else its last message", async () => 
   expect((await engine.judgeResult("j1")).output).toBe("DECLINE: no");
   projection({ runs: [], turnItems: [] });
   expect(await engine.judgeResult("j1")).toEqual({ status: "pending", output: null });
+});
+
+describe("the t3 command", () => {
+  let home: string;
+  const add = (path: string) => {
+    const file = join(home, path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, "", { mode: 0o755 });
+    return file;
+  };
+  const find = () => findT3(home, join(home, ".t3"), { PATH: `:${join(home, "bin")}` });
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "godmode-"));
+  });
+  afterEach(() => rmSync(home, { recursive: true }));
+
+  it("is the version that the engine runs, not a newer one or the one on the PATH", async () => {
+    add("bin/t3");
+    add(".t3/runtime/versions/0.1.18/t3");
+    const running = add(".t3/runtime/versions/0.1.16/t3");
+    mkdirSync(join(home, ".t3/userdata"));
+    writeFileSync(
+      join(home, ".t3/userdata/server-runtime.json"),
+      JSON.stringify({ origin: "http://127.0.0.1:1", serverVersion: "0.1.16" }),
+    );
+    expect(await find()).toBe(running);
+  });
+  it("is the program of the running engine, wherever that is", async () => {
+    add(".t3/runtime/versions/0.1.16/t3");
+    mkdirSync(join(home, ".t3/userdata"));
+    writeFileSync(
+      join(home, ".t3/userdata/server-runtime.json"),
+      JSON.stringify({ pid: 42, serverVersion: "0.1.16" }),
+    );
+    mkdirSync(join(home, "proc/42"), { recursive: true });
+    const link = join(home, "proc/42/exe");
+    const elsewhere = add("elsewhere/t3");
+    symlinkSync(elsewhere, link);
+    const findNow = () => findT3(home, join(home, ".t3"), {}, join(home, "proc"));
+    expect(await findNow()).toBe(elsewhere);
+    rmSync(link);
+    symlinkSync(add("elsewhere/node"), link);
+    expect(await findNow()).toBe(join(home, ".t3/runtime/versions/0.1.16/t3"));
+  });
+  it("can be on the PATH or in a folder that T3 installs to", async () => {
+    await expect(find()).rejects.toThrow(/t3 command/);
+    const desktop = add(".t3/bin/t3");
+    expect(await find()).toBe(desktop);
+    const installer = add(".local/bin/t3");
+    expect(await find()).toBe(installer);
+    const onPath = add("bin/t3");
+    expect(await find()).toBe(onPath);
+  });
 });

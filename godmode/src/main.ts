@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { createConnector } from "./connect.ts";
-import { discoverOrigin, issueToken, t3Home } from "./engine.ts";
+import { discoverOrigin, findT3, issueToken, t3Home } from "./engine.ts";
 import { openStore } from "./files.ts";
 import { judge } from "./judge.ts";
 import { connectRpc } from "./rpc.ts";
@@ -42,7 +42,7 @@ runWatcher({
   store,
   connect: createConnector({
     discoverOrigin: () => discoverOrigin(home),
-    issueToken: () => issueToken(run),
+    issueToken: async () => issueToken(run, await findT3(homedir(), home, process.env)),
     connectRpc,
     now: () => new Date(),
   }),

@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 import { DEFAULT_CONFIG, setThread, type GodModeConfig, type GodModeStatus } from "./godmodeConfig";
 import { GodmodeHostError, type GodmodeHost, type HostState } from "./godmodeHost";
-import { createGodmodeStore, GENERAL_CRITERIA, threadState } from "./godmodeStore";
+import { createGodmodeStore, GENERAL_CRITERIA, threadState, viewOf } from "./godmodeStore";
 
 const settle = async () => {
   for (let i = 0; i < 30; i++) await Promise.resolve();
@@ -17,7 +17,6 @@ const running: GodModeStatus = {
 const machine: HostState = {
   supported: true,
   node: "v22.0.0",
-  t3: true,
   installed: "0.1.0",
   running,
   lastError: null,
@@ -49,12 +48,12 @@ beforeEach(() => {
 it("loads once when the first component looks at it", async () => {
   let reads = 0;
   host.readConfig = async () => (reads++, saved);
-  const stop = store.subscribe(() => {});
-  store.subscribe(() => {});
+  const stop = store.watch();
+  store.watch();
   await settle();
   expect(store.getSnapshot()).toMatchObject({ config: DEFAULT_CONFIG, running, problem: null });
   stop();
-  store.subscribe(() => {});
+  store.watch();
   await settle();
   expect(reads).toBe(1);
 });
@@ -166,7 +165,7 @@ it("reads again while a component looks at it, and stops after that", async () =
   try {
     let reads = 0;
     host.readConfig = async () => (reads++, saved);
-    const stop = store.subscribe(() => {});
+    const stop = store.watch();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(reads).toBe(3);
     stop();
@@ -192,4 +191,31 @@ it("says how a thread stands, and never guesses", async () => {
   host.readStatus = async () => ({ running: null, lastError: null });
   await store.refresh();
   expect(state()).toBe("not-running");
+});
+
+it("keeps the reason when the machine cannot be checked, until a check works", async () => {
+  host.check = failure("read-failed");
+  await store.checkMachine();
+  await store.refresh();
+  expect(store.getSnapshot()).toMatchObject({
+    machine: null,
+    machineProblem: { reason: "read-failed" },
+  });
+  host.check = async () => machine;
+  await store.checkMachine();
+  expect(store.getSnapshot()).toMatchObject({ machine, machineProblem: null });
+});
+
+it("reads nothing before the machine is connected, and trusts nothing after it is lost", async () => {
+  let reads = 0;
+  host.readConfig = async () => (reads++, setThread(saved, "t1", { enabled: true }));
+  store.subscribe(() => {});
+  await settle();
+  expect(reads).toBe(0);
+  const stop = store.watch();
+  await settle();
+  expect(threadState(viewOf(store.getSnapshot(), true), "t1")).toBe("on");
+  stop();
+  expect(viewOf(store.getSnapshot(), false).problem).toBe("disconnected");
+  expect(threadState(viewOf(store.getSnapshot(), false), "t1")).toBe("unknown");
 });

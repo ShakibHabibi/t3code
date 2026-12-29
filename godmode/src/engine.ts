@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { constants } from "node:fs";
+import { access, readFile, readlink } from "node:fs/promises";
+import { basename, delimiter, join } from "node:path";
 import type { JudgeModel } from "./config.ts";
 import { VERDICT_SCHEMA } from "./judgePrompt.ts";
 import type { Rpc } from "./rpc.ts";
@@ -44,7 +45,12 @@ interface WireProject {
   workspaceRoot: string;
 }
 type ShellItem =
-  | { kind: "snapshot"; snapshot: { threads: WireThread[]; projects: WireProject[] } }
+  | {
+      kind: "snapshot";
+      snapshot: { threads: WireThread[]; projects: WireProject[] };
+      /** Present when the snapshot only adds project details. Its thread list means nothing. */
+      resolvedRepositoryIdentityRoots?: string[];
+    }
   | { kind: "thread.updated"; thread: WireThread }
   | { kind: "thread.patched"; threadId: string; patch: Partial<WireThread> }
   | { kind: "thread.removed"; threadId: string }
@@ -74,17 +80,55 @@ const ALREADY_ANSWERED = /Runtime request \S+ is (resolved|expired|cancelled)\./
 export const t3Home = (homeDir: string, env: NodeJS.ProcessEnv) =>
   env.T3CODE_HOME || join(homeDir, ".t3");
 
+const runtimeFile = (home: string) => join(home, "userdata", "server-runtime.json");
+const readRuntime = async (home: string) =>
+  JSON.parse(await readFile(runtimeFile(home), "utf8")) as Record<string, unknown>;
+
 export async function discoverOrigin(home: string): Promise<string> {
-  const file = join(home, "userdata", "server-runtime.json");
-  const { origin } = JSON.parse(await readFile(file, "utf8")) as { origin?: unknown };
-  if (typeof origin !== "string") throw new Error(`No engine address in ${file}`);
+  const { origin } = await readRuntime(home);
+  if (typeof origin !== "string") throw new Error(`No engine address in ${runtimeFile(home)}`);
   return origin;
+}
+
+/**
+ * Prefers the copy that the engine itself runs: T3 installs that on a remote machine without
+ * putting it on the PATH, and another version could change the engine's database.
+ */
+export async function findT3(
+  homeDir: string,
+  home: string,
+  env: NodeJS.ProcessEnv,
+  proc = "/proc",
+): Promise<string> {
+  const { pid, serverVersion }: Record<string, unknown> = await readRuntime(home).catch(() => ({}));
+  const program = await readlink(join(proc, String(pid), "exe")).catch(() => "");
+  const candidates = [
+    ...(basename(program) === "t3" ? [program] : []),
+    ...(typeof serverVersion === "string"
+      ? [join(home, "runtime", "versions", serverVersion, "t3")]
+      : []),
+    ...(env.PATH ?? "")
+      .split(delimiter)
+      .filter(Boolean)
+      .map((folder) => join(folder, "t3")),
+    join(homeDir, ".local", "bin", "t3"),
+    join(home, "bin", "t3"),
+  ];
+  for (const candidate of candidates) {
+    const isRunnable = await access(candidate, constants.X_OK).then(
+      () => true,
+      () => false,
+    );
+    if (isRunnable) return candidate;
+  }
+  throw new Error("Could not find the t3 command on this machine.");
 }
 
 export async function issueToken(
   run: (cmd: string, args: string[]) => Promise<string>,
+  t3: string,
 ): Promise<{ token: string; expiresAt: string }> {
-  const output = await run("t3", [
+  const output = await run(t3, [
     "auth",
     "session",
     "issue",
@@ -135,8 +179,10 @@ export function createEngine(rpc: Rpc) {
       const apply = (item: ShellItem) => {
         switch (item.kind) {
           case "snapshot":
-            threads.clear();
-            for (const thread of item.snapshot.threads) threads.set(thread.id, thread);
+            if (item.resolvedRepositoryIdentityRoots === undefined) {
+              threads.clear();
+              for (const thread of item.snapshot.threads) threads.set(thread.id, thread);
+            }
             for (const project of item.snapshot.projects)
               projectRoots.set(project.id, project.workspaceRoot);
             break;

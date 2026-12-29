@@ -11,8 +11,12 @@ export function useGodmodeErrorText(): (reason: GodmodeHostError["reason"]) => s
     switch (reason) {
       case "unsupported":
         return gt`God mode cannot be controlled from here on a Windows machine. Run the watcher by hand.`;
+      case "disconnected":
+        return gt`This app is not connected to the machine.`;
       case "not-built":
         return gt`This build has no watcher in it. Run "node godmode/build.mjs" and build the frontend again.`;
+      case "node-failed":
+        return gt`Could not install Node.js on the machine. It needs curl or wget and access to nodejs.org. You can also install Node.js 20 or newer yourself.`;
       case "read-failed":
         return gt`Could not read from the machine. Check its connection and your permissions.`;
       case "write-failed":

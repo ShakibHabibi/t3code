@@ -23,11 +23,32 @@ const CHUNK_LENGTH = 48_000;
 const STALE_HEARTBEAT_MS = 30_000;
 const START_WAIT_MS = 10_000;
 const POLL_MS = 500;
+const DOWNLOAD_TIMEOUT_MS = 300_000;
+
+export interface NodeRelease {
+  readonly version: string;
+  readonly url: string;
+  /** SHA-256 of each `.tar.gz`, by platform. */
+  readonly sums: Readonly<Record<string, string>>;
+}
+/** T3 needs no Node.js on a machine it installs itself on, so the watcher can bring its own. */
+const NODE_RELEASE: NodeRelease = {
+  version: "v24.24.0",
+  url: "https://nodejs.org/dist",
+  sums: {
+    "linux-x64": "dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937",
+    "linux-arm64": "b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8",
+    "darwin-x64": "584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272",
+    "darwin-arm64": "a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14",
+  },
+};
 
 export class GodmodeHostError extends Schema.TaggedError<GodmodeHostError>()("GodmodeHostError", {
   reason: Schema.Literals([
     "unsupported",
+    "disconnected",
     "not-built",
+    "node-failed",
     "read-failed",
     "write-failed",
     "start-failed",
@@ -44,9 +65,8 @@ export const isGodmodeHostError = Schema.is(GodmodeHostError);
 
 export interface HostState {
   readonly supported: boolean;
-  /** Version of Node.js, such as `v22.1.0`. */
+  /** Version of a Node.js that can run the watcher, such as `v22.1.0`. */
   readonly node: string | null;
-  readonly t3: boolean;
   /** Version of the installed watcher. */
   readonly installed: string | null;
   readonly running: GodModeStatus | null;
@@ -55,7 +75,10 @@ export interface HostState {
 
 export interface GodmodeHostDeps {
   supported: boolean;
-  run(command: string): Promise<HostCommandResult>;
+  /** The engine's data folder. Null when it is not known. */
+  t3Home(): string | null;
+  nodeRelease?: NodeRelease;
+  run(command: string, timeoutMs?: number): Promise<HostCommandResult>;
   /** Reads a file by its path under the home folder. Null when it does not exist. */
   readFile(path: string): Promise<string | null>;
   loadWatcher(): Promise<string>;
@@ -80,14 +103,49 @@ export function buildWriteCommands(path: string, contents: string): string[] {
   });
 }
 
-const CHECK_COMMAND = [
-  `printf 'node=%s\\n' "$(node --version 2>/dev/null)"`,
-  `printf 't3=%s\\n' "$(command -v t3 2>/dev/null)"`,
-  `printf 'installed=%s\\n' "$(test -f ${WATCHER} && node ${WATCHER} --version 2>/dev/null)"`,
-].join("\n");
+const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
+
+const FIND_NODE = `find_node() {
+  for node in "$(command -v node)" "$HOME"/${FOLDER}/node; do
+    test -x "$node" && "$node" -e 'process.exit(parseInt(process.versions.node) < 20 ? 1 : 0)' 2>/dev/null && return
+  done
+  return 1
+}`;
+
+const CHECK_COMMAND = `${FIND_NODE}
+find_node || exit 0
+printf 'node=%s\\n' "$("$node" --version)"
+test -f ${WATCHER} && printf 'installed=%s\\n' "$("$node" ${WATCHER} --version 2>/dev/null)"
+exit 0`;
+
+export function buildInstallNodeCommand({ version, url, sums }: NodeRelease): string {
+  const cases = Object.entries(sums).map(([platform, sum]) => `${platform}) sum=${sum} ;;`);
+  return `${FIND_NODE}
+find_node && exit 0
+set -e
+umask 077
+os=$(uname -s | tr '[:upper:]' '[:lower:]')
+case "$(uname -m)" in x86_64 | amd64) arch=x64 ;; aarch64 | arm64) arch=arm64 ;; *) arch=$(uname -m) ;; esac
+name="node-${version}-$os-$arch"
+case "$os-$arch" in ${cases.join(" ")} *) exit 1 ;; esac
+tmp="$HOME"/${FOLDER}/node.tmp
+rm -rf "$tmp"
+mkdir -p "$tmp"
+trap 'rm -rf "$tmp"' EXIT
+from=${quote(`${url}/${version}/`)}"$name.tar.gz"
+if command -v curl >/dev/null; then curl -fsSL "$from" -o "$tmp/archive"; else wget -q "$from" -O "$tmp/archive"; fi
+if command -v sha256sum >/dev/null; then got=$(sha256sum <"$tmp/archive"); else got=$(shasum -a 256 <"$tmp/archive"); fi
+test "\${got%% *}" = "$sum"
+tar -xzf "$tmp/archive" -C "$tmp" "$name/bin/node"
+"$tmp/$name/bin/node" --version
+mv "$tmp/$name/bin/node" "$HOME"/${FOLDER}/node`;
+}
 
 // Node starts it detached, in its own session, so closing the terminal cannot end it.
-const START_COMMAND = `cd "$HOME"/${FOLDER} && umask 077 && node -e '
+const startCommand = (t3Home: string | null) => `${FIND_NODE}
+find_node || exit 1
+${t3Home === null ? "" : `export T3CODE_HOME=${quote(t3Home)}`}
+cd "$HOME"/${FOLDER} && umask 077 && "$node" -e '
 const { openSync } = require("node:fs");
 const out = openSync("watcher.out", "a");
 require("node:child_process")
@@ -101,9 +159,9 @@ const stopCommand = (pid: number) =>
 export function createGodmodeHost(deps: GodmodeHostDeps) {
   let changes: Promise<unknown> = Promise.resolve();
 
-  const run = async (command: string, reason: GodmodeHostError["reason"]) => {
+  const run = async (command: string, reason: GodmodeHostError["reason"], timeoutMs?: number) => {
     if (!deps.supported) throw new GodmodeHostError({ reason: "unsupported" });
-    const result = await deps.run(command);
+    const result = await deps.run(command, timeoutMs);
     if (result.exitCode !== 0) throw new GodmodeHostError({ reason, detail: result.output });
     return result.output;
   };
@@ -135,7 +193,7 @@ export function createGodmodeHost(deps: GodmodeHostDeps) {
 
   const start = async () => {
     if ((await readStatus()).running) return;
-    await run(START_COMMAND, "start-failed");
+    await run(startCommand(deps.t3Home()), "start-failed");
     if (await waitFor((running) => running !== null)) return;
     const { lastError } = await readStatus();
     throw new GodmodeHostError({
@@ -162,7 +220,6 @@ export function createGodmodeHost(deps: GodmodeHostDeps) {
         return {
           supported: false,
           node: null,
-          t3: false,
           installed: null,
           running: null,
           lastError: null,
@@ -172,7 +229,6 @@ export function createGodmodeHost(deps: GodmodeHostDeps) {
       return {
         supported: true,
         node: valueOf("node"),
-        t3: valueOf("t3") !== null,
         installed: valueOf("installed"),
         ...status,
       };
@@ -184,6 +240,11 @@ export function createGodmodeHost(deps: GodmodeHostDeps) {
       const watcher = await deps.loadWatcher();
       // A build without the watcher answers this address with the app's own page.
       if (watcher.trimStart().startsWith("<")) throw new GodmodeHostError({ reason: "not-built" });
+      await run(
+        buildInstallNodeCommand(deps.nodeRelease ?? NODE_RELEASE),
+        "node-failed",
+        DOWNLOAD_TIMEOUT_MS,
+      );
       await write(`~/${FOLDER}/t3-godmode.mjs`, watcher);
       if (!(await readStatus()).running) return;
       await stop();
@@ -208,6 +269,28 @@ export function createGodmodeHost(deps: GodmodeHostDeps) {
   };
 }
 
+/** Engines before 0.1.17 do not name the home folder, so the machine is asked, once. */
+export function createHomeLookup(
+  known: () => string | undefined,
+  run: (command: string) => Promise<HostCommandResult>,
+) {
+  let asked: Promise<string> | null = null;
+  const ask = async () => {
+    const { output, exitCode } = await run(`printf %s "$HOME"`);
+    if (exitCode !== 0 || output === "") throw new GodmodeHostError({ reason: "read-failed" });
+    return output;
+  };
+  return async (): Promise<string> => {
+    const home = known();
+    if (home) return home;
+    asked ??= ask().catch((error: unknown) => {
+      asked = null;
+      throw error;
+    });
+    return asked;
+  };
+}
+
 export type GodmodeHost = ReturnType<typeof createGodmodeHost>;
 
 const hosts = new Map<EnvironmentId, GodmodeHost>();
@@ -217,14 +300,22 @@ export function godmodeHost(environmentId: EnvironmentId): GodmodeHost {
   const existing = hosts.get(environmentId);
   if (existing) return existing;
   const config = () => appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+  const homeFolder = createHomeLookup(
+    () => config()?.homeDirectory,
+    (command) => runHostCommand(environmentId, command),
+  );
   const host = createGodmodeHost({
     get supported() {
       return config()?.environment.platform.os !== "windows";
     },
-    run: (command) => runHostCommand(environmentId, command),
+    // An engine can keep its data outside ~/.t3, and its terminals do not say where.
+    t3Home: () =>
+      /^(.+)\/userdata\/keybindings\.json$/.exec(config()?.keybindingsConfigPath ?? "")?.[1] ??
+      null,
+    run: (command, timeoutMs) =>
+      runHostCommand(environmentId, command, timeoutMs === undefined ? {} : { timeoutMs }),
     readFile: async (path) => {
-      const home = config()?.homeDirectory;
-      if (!home) throw new GodmodeHostError({ reason: "read-failed" });
+      const home = await homeFolder();
       const result = await executeAtomQuery(
         appAtomRegistry,
         projectEnvironment.readFile({

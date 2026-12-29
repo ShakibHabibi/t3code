@@ -488,7 +488,7 @@ export const ChatHeader = memo(function ChatHeader({
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
-      {isServerThread ? <GodModeThreadControl threadRef={activeThreadRef} /> : null}
+      <GodModeThreadControl threadRef={activeThreadRef} />
     </div>
   );
 });

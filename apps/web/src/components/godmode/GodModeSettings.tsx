@@ -106,15 +106,16 @@ function MachineSettings({ environmentId }: { readonly environmentId: Environmen
   const m = useMessages();
   const errorText = useGodmodeErrorText();
   const showFailure = useGodmodeFailureToast();
-  const { config, problem, drafts, store } = useGodmode(environmentId);
+  const { config, problem, drafts, connected, store } = useGodmode(environmentId);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- checks the machine, then polls the watcher's files while the page is open
   useEffect(() => {
+    if (!connected) return;
     void store.checkMachine();
     void store.refresh();
     const timer = setInterval(() => void store.refresh(), REFRESH_MS);
     return () => clearInterval(timer);
-  }, [store]);
+  }, [connected, store]);
 
   const change = async (patch: Partial<GodModeConfig>) => {
     const failure = await store.change((current) => ({ ...current, ...patch }));
@@ -205,22 +206,22 @@ function MachineSettings({ environmentId }: { readonly environmentId: Environmen
 
 function WatcherSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
+  const errorText = useGodmodeErrorText();
   const showFailure = useGodmodeFailureToast();
-  const { machine, running, lastError, busy, store } = useGodmode(environmentId);
+  const { machine, machineProblem, running, lastError, busy, connected, store } =
+    useGodmode(environmentId);
   const act = async (action: GodmodeAction) => showFailure(await store.act(action));
 
-  const nodeMajor = Number(/^v(\d+)/.exec(machine?.node ?? "")?.[1] ?? 0);
-  const missing =
-    machine === null
-      ? null
-      : !machine.supported
+  const note = !connected
+    ? errorText("disconnected")
+    : machineProblem
+      ? [errorText(machineProblem.reason), machineProblem.detail].filter(Boolean).join(" ")
+      : machine?.supported === false
         ? gt`Windows machines are not supported here. Run the watcher by hand.`
-        : nodeMajor < 20
-          ? gt`The machine needs Node.js 20 or newer.`
-          : !machine.t3
-            ? gt`The machine needs the t3 command on its PATH.`
-            : null;
-  const canInstall = machine !== null && missing === null && busy === null;
+        : machine?.node === null
+          ? gt`Install also downloads Node.js from nodejs.org for the watcher, because the machine has no Node.js 20 or newer.`
+          : null;
+  const canAct = connected && machine?.supported === true && busy === null;
   const status = running ? (
     running.connected ? (
       <T>
@@ -229,6 +230,8 @@ function WatcherSection({ environmentId }: { readonly environmentId: Environment
     ) : (
       <T>Running, but not connected to the engine</T>
     )
+  ) : !connected || machineProblem ? (
+    <T>Could not check the machine</T>
   ) : machine === null ? (
     <T>Checking the machine…</T>
   ) : machine.installed === null ? (
@@ -241,20 +244,25 @@ function WatcherSection({ environmentId }: { readonly environmentId: Environment
     <SettingsSection title={gt`Watcher`}>
       <SettingsRow
         title={gt`Watcher on this machine`}
-        description={gt`A small program beside the engine. It keeps working when this app is closed. After a restart of the machine you must start it again.`}
+        description={gt`A small program beside the engine. It keeps working when this app is closed, as long as the engine runs. After a restart of the machine you must start it again.`}
         status={
           <span role="status" className="grid gap-1">
             <span>{status}</span>
-            {missing ? <span className="text-warning">{missing}</span> : null}
+            {note ? <span className="text-warning">{note}</span> : null}
             {lastError ? <span className="text-warning">{lastError}</span> : null}
           </span>
         }
         control={
           <div className="flex flex-wrap justify-end gap-1.5">
+            {connected && machineProblem ? (
+              <Button size="sm" variant="outline" onClick={() => void store.checkMachine()}>
+                <T>Check again</T>
+              </Button>
+            ) : null}
             <Button
               size="sm"
               variant="outline"
-              disabled={!canInstall}
+              disabled={!canAct}
               onClick={() => void act("install")}
             >
               {busy === "install"
@@ -275,7 +283,7 @@ function WatcherSection({ environmentId }: { readonly environmentId: Environment
             ) : (
               <Button
                 size="sm"
-                disabled={!canInstall || machine.installed === null}
+                disabled={!canAct || machine.installed === null}
                 onClick={() => void act("start")}
               >
                 {busy === "start" ? gt`Starting…` : gt`Start`}
