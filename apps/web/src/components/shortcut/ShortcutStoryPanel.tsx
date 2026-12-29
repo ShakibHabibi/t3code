@@ -30,7 +30,6 @@ import { IssueDetailGhost } from "../issue/IssueDetailGhost";
 import { issueStatePresentation } from "../issue/issuePresentation";
 import { PullRequestDetailTitleRow } from "../pullRequest/PullRequestDetailLayout";
 import { PullRequestEditButton } from "../pullRequest/PullRequestEditButton";
-import { PullRequestMarkdownEditor } from "../pullRequest/PullRequestMarkdownEditor";
 import { PullRequestMetaRow, PullRequestSection } from "../pullRequest/PullRequestSummaryTab";
 import {
   PullRequestActorLabel,
@@ -38,9 +37,10 @@ import {
   PullRequestMetaLine,
 } from "../pullRequest/pullRequestPresentation";
 import { ShortcutCommentComposer } from "./ShortcutCommentComposer";
+import { ShortcutDescriptionEditor } from "./ShortcutDescriptionEditor";
 import { ShortcutErrorNotice, useShortcutErrorText } from "./ShortcutErrorNotice";
 import { ShortcutPicker } from "./ShortcutPicker";
-import { markdownEnvironmentId, ShortcutStoryBody } from "./ShortcutStoryBody";
+import { ShortcutStoryBody } from "./ShortcutStoryBody";
 import { toShortcutApiError } from "./shortcutApi";
 import { workflowStatesOf } from "./shortcutConvert";
 import type { ShortcutSession } from "./shortcutSession";
@@ -348,14 +348,11 @@ export function ShortcutStoryPanel({
           }
         >
           {editing === "description" ? (
-            <PullRequestMarkdownEditor
-              value={detail.body}
-              cwd=""
-              environmentId={markdownEnvironmentId()}
-              label={gt`Description`}
-              completionScope={null}
+            <ShortcutDescriptionEditor
+              value={story.description ?? ""}
+              images={session.api}
+              storyUrl={detail.url}
               saving={pending}
-              allowEmpty
               onSave={(next) => void saveEdit(() => store.setDescription(next))}
               onCancel={() => setEditing(null)}
             />

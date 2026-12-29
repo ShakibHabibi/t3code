@@ -15,7 +15,7 @@ import { splitStoryImages } from "./storyImages";
 type Images = Pick<ShortcutClient, "fetchImage" | "imageUrl">;
 
 /** Upstream markdown needs the engine that opens files; a story names none, so any will do. */
-export const markdownEnvironmentId = () => localEnvironmentId() ?? SHORTCUT_ENVIRONMENT_ID;
+const markdownEnvironmentId = () => localEnvironmentId() ?? SHORTCUT_ENVIRONMENT_ID;
 
 function StoryImage({
   images,
