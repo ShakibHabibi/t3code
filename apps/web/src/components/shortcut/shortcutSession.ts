@@ -7,6 +7,7 @@ import {
   toShortcutApiError,
 } from "./shortcutApi";
 import type { ShortcutContext } from "./shortcutConvert";
+import { shortcutFetch } from "./shortcutFetch";
 import { createStoryList, type StoryList } from "./shortcutStoryList";
 import { clearToken, getToken } from "./shortcutToken";
 import type {
@@ -47,7 +48,7 @@ const byName = (left: Named, right: Named) => (left.name ?? "").localeCompare(ri
 async function openSession(): Promise<ShortcutSession> {
   const api = createShortcutClient({
     getToken,
-    fetch: (input, init) => globalThis.fetch(input, init),
+    fetch: shortcutFetch,
   });
   const me = await api.whoami();
   const [members, labels, states, teams] = await Promise.all([

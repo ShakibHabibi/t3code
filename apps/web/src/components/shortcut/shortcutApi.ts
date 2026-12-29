@@ -94,7 +94,7 @@ export function createShortcutClient(deps: {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
       });
-      if (response.ok) body = await response.json();
+      if (response.ok) body = JSON.parse(await response.text());
     } catch {
       throw new ShortcutApiError({ kind: "network" });
     }
