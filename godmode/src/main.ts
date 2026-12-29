@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { createConnector } from "./connect.ts";
-import { discoverOrigin, issueToken } from "./engine.ts";
+import { discoverOrigin, issueToken, t3Home } from "./engine.ts";
 import { openStore } from "./files.ts";
 import { judge } from "./judge.ts";
 import { connectRpc } from "./rpc.ts";
@@ -31,14 +31,17 @@ const stop = (code: number) => {
 process.on("SIGTERM", () => stop(0));
 process.on("SIGINT", () => stop(0));
 
+const home = t3Home(homedir(), process.env);
+// The desktop app's `t3` falls back to its own folder, which can belong to another engine.
+const env = { ...process.env, T3CODE_HOME: home };
 const run = async (command: string, args: string[]) =>
-  (await promisify(execFile)(command, args, { timeout: 30_000 })).stdout;
+  (await promisify(execFile)(command, args, { timeout: 30_000, env })).stdout;
 
 store.status({ version: GODMODE_VERSION, connected: false });
 runWatcher({
   store,
   connect: createConnector({
-    discoverOrigin: () => discoverOrigin(homedir(), process.env),
+    discoverOrigin: () => discoverOrigin(home),
     issueToken: () => issueToken(run),
     connectRpc,
     now: () => new Date(),

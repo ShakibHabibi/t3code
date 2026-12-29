@@ -71,8 +71,11 @@ interface WireProjection {
 
 const ALREADY_ANSWERED = /Runtime request \S+ is (resolved|expired|cancelled)\./;
 
-export async function discoverOrigin(homeDir: string, env: NodeJS.ProcessEnv): Promise<string> {
-  const file = join(env.T3CODE_HOME || join(homeDir, ".t3"), "userdata", "server-runtime.json");
+export const t3Home = (homeDir: string, env: NodeJS.ProcessEnv) =>
+  env.T3CODE_HOME || join(homeDir, ".t3");
+
+export async function discoverOrigin(home: string): Promise<string> {
+  const file = join(home, "userdata", "server-runtime.json");
   const { origin } = JSON.parse(await readFile(file, "utf8")) as { origin?: unknown };
   if (typeof origin !== "string") throw new Error(`No engine address in ${file}`);
   return origin;

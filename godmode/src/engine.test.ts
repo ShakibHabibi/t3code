@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, expect, it } from "vitest";
-import { createEngine, discoverOrigin, issueToken, type ShellThread } from "./engine.ts";
+import { createEngine, discoverOrigin, issueToken, t3Home, type ShellThread } from "./engine.ts";
 import type { Rpc } from "./rpc.ts";
 
 type Obj = Record<string, unknown>;
@@ -179,13 +179,15 @@ it("finds the engine under T3CODE_HOME or the home folder", async () => {
       mkdirSync(join(root, "userdata"), { recursive: true });
       writeFileSync(join(root, "userdata/server-runtime.json"), JSON.stringify({ origin }));
     }
-    expect(await discoverOrigin(home, {})).toBe("http://127.0.0.1:1");
-    expect(await discoverOrigin(home, { T3CODE_HOME: join(home, "custom") })).toBe(
-      "http://127.0.0.1:2",
-    );
+    expect(await discoverOrigin(t3Home(home, {}))).toBe("http://127.0.0.1:1");
+    expect(await discoverOrigin(join(home, "custom"))).toBe("http://127.0.0.1:2");
   } finally {
     rmSync(home, { recursive: true });
   }
+});
+it("names one data folder for both the engine file and the t3 command", () => {
+  expect(t3Home("/home/me", {})).toBe("/home/me/.t3");
+  expect(t3Home("/home/me", { T3CODE_HOME: "/data/t3" })).toBe("/data/t3");
 });
 it("asks for a token with only the two scopes it needs", async () => {
   const runs: string[] = [];
