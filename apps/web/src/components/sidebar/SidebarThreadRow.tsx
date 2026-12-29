@@ -3,6 +3,7 @@ import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
+import { GodModeThreadIcon } from "../godmode/GodModeThreadControl";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
@@ -1551,7 +1552,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   ) : null;
 
   const hostPressureIcon = (
-    <SidebarThreadHostPressureIcon environmentId={thread.environmentId} threadId={thread.id} />
+    <>
+      <GodModeThreadIcon threadRef={threadRef} />
+      <SidebarThreadHostPressureIcon environmentId={thread.environmentId} threadId={thread.id} />
+    </>
   );
 
   const environmentIcon = (

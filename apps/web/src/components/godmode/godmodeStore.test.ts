@@ -5,6 +5,7 @@ import { DEFAULT_CONFIG, setThread, type GodModeConfig, type GodModeStatus } fro
 import { GodmodeHostError, type GodmodeHost, type HostState } from "./godmodeHost";
 import {
   createGodmodeStore,
+  enabledThreadState,
   GENERAL_CRITERIA,
   threadNeedsWatcher,
   threadState,
@@ -310,4 +311,14 @@ it.each([
     source: { pendingRuntimeRequest },
   } as unknown as Parameters<typeof threadNeedsWatcher>[0];
   expect(threadNeedsWatcher(thread, "2026-12-29T00:00:00.000Z")).toBe(needed);
+});
+
+it("marks only a thread that is on in the list, and keeps the mark while the machine is away", async () => {
+  saved = on("t1")(saved);
+  const mark = (id: string, connected = true) =>
+    enabledThreadState(viewOf(store.getSnapshot(), connected), id);
+  expect(mark("t1")).toBeNull();
+  await store.refresh();
+  expect([mark("t1"), mark("t2")]).toEqual(["on", null]);
+  expect([mark("t1", false), mark("t2", false)]).toEqual(["unknown", null]);
 });

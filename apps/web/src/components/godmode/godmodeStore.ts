@@ -1,6 +1,7 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { isThreadRunWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as DateTime from "effect/DateTime";
 import { useEffect, useSyncExternalStore } from "react";
 
@@ -61,6 +62,12 @@ export function threadState(
   if (!running) return idleStoppedAt === null ? "not-running" : "idle";
   return running.connected ? "on" : "not-connected";
 }
+
+/** Null when God mode is off, as far as is known. A lost connection does not hide that it was on. */
+export const enabledThreadState = (snapshot: GodmodeSnapshot, threadId: string) =>
+  snapshot.config !== null && threadConfig(snapshot.config, threadId).enabled
+    ? threadState(snapshot, threadId)
+    : null;
 
 /** What was read before a connection was lost says nothing about now. */
 export const viewOf = (snapshot: GodmodeSnapshot, connected: boolean): GodmodeSnapshot =>
@@ -297,7 +304,7 @@ export type GodmodeStore = ReturnType<typeof createGodmodeStore>;
 
 const stores = new Map<EnvironmentId, GodmodeStore>();
 
-export function useGodmode(environmentId: EnvironmentId) {
+function useWatchedStore(environmentId: EnvironmentId) {
   let store = stores.get(environmentId);
   if (!store) {
     store = createGodmodeStore(godmodeHost(environmentId), (threadId, idleStoppedAt) => {
@@ -309,6 +316,19 @@ export function useGodmode(environmentId: EnvironmentId) {
   const connected = useEnvironmentConnectedWithConfig(environmentId);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the machine's files while it is connected
   useEffect(() => (connected ? store.watch() : undefined), [connected, store]);
+  return { connected, store };
+}
+
+export function useGodmode(environmentId: EnvironmentId) {
+  const { connected, store } = useWatchedStore(environmentId);
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   return { ...viewOf(snapshot, connected), connected, store };
+}
+
+/** For lists: renders again only when this thread's state changes. */
+export function useGodmodeThreadState({ environmentId, threadId }: ScopedThreadRef) {
+  const { connected, store } = useWatchedStore(environmentId);
+  return useSyncExternalStore(store.subscribe, () =>
+    enabledThreadState(viewOf(store.getSnapshot(), connected), threadId),
+  );
 }

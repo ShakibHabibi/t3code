@@ -16,15 +16,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { Switch } from "~/components/ui/switch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
+import { cn } from "~/lib/utils";
 import { useQuietThreadShellSelector } from "~/state/entities";
 import { canEnable, setThread, threadConfig, type GodModeLogLine } from "./godmodeConfig";
 import { CriteriaField, useGodmodeErrorText, useGodmodeFailureToast } from "./GodModeText";
 import {
   threadState,
   useGodmode,
+  useGodmodeThreadState,
   type GodmodeSnapshot,
   type GodmodeThreadState,
 } from "./godmodeStore";
@@ -64,6 +67,23 @@ const STATE_ICONS: Record<GodmodeThreadState, string> = {
 
 const isWorking = (thread: EnvironmentThreadShell | null) =>
   thread !== null && isThreadRunWorking(thread);
+
+/** The mark on a thread's row in the sidebar. */
+export function GodModeThreadIcon({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const m = useMessages();
+  const state = useGodmodeThreadState(threadRef);
+  if (state === null) return null;
+  const label = m(STATE_LABELS[state]);
+  return (
+    <SharedTooltipTrigger
+      side="top"
+      label={label}
+      render={<span role="img" aria-label={label} className="inline-flex shrink-0 items-center" />}
+    >
+      <ZapIcon aria-hidden className={cn("size-3 shrink-0", STATE_ICONS[state])} />
+    </SharedTooltipTrigger>
+  );
+}
 
 export function GodModeThreadControl({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const m = useMessages();

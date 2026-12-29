@@ -42,7 +42,7 @@ Images in a story are read without the browser cache, so the token in their addr
 
 1. Open a thread and choose the lightning button in its header, then **God mode settings**.
 2. Choose the machine, then **Install** and **Start**. This works for each Mac or Linux machine in the list, also one you reach over SSH. If the machine has no Node.js 20 or newer, **Install** downloads one for the watcher from nodejs.org into `~/.t3/godmode/`.
-3. Go back to the thread and switch God mode on. You can do that before you send its first message.
+3. Go back to the thread and switch God mode on. You can do that before you send its first message. The thread then has a lightning icon in the sidebar too.
 
 The watcher works only while the engine runs. When the app itself started an engine over SSH, T3 stops that engine when you disconnect or quit. For night runs, run `t3 service install` on the machine.
 
@@ -53,7 +53,7 @@ The watcher stops by itself after 30 minutes with nothing to do:
 - No thread with God mode on is working. A run, a subagent, a command that the agent waits for, and a resume after a usage limit all count as work. A prompt that was left for you does not.
 - Or the engine is gone, for example because you closed the app on your Mac.
 
-The app starts it again when you change a God mode setting, or when a thread with God mode on works. For that, the app must be connected to the machine and show a thread of it. If you start a run from your phone while the app is closed and the watcher is stopped, nothing is approved. A watcher that you stopped by hand stays stopped.
+The app starts it again when you change a God mode setting, or when a thread with God mode on works. For that, the app must be open, be connected to the machine, and show a thread of it, in the sidebar or on screen. If you start a run from your phone while the app is closed and the watcher is stopped, nothing is approved. A watcher that you stopped by hand stays stopped.
 
 A command that the agent leaves in the background without waiting for it does not count as work, because it can be a dev server.
 
