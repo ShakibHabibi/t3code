@@ -15,6 +15,7 @@ import { ShortcutSetup } from "./ShortcutSetup";
 import { ShortcutStoryListView } from "./ShortcutStoryListView";
 import { ShortcutStoryPanel } from "./ShortcutStoryPanel";
 import { toIssueEntry } from "./shortcutConvert";
+import { rememberShortcutFilters } from "./shortcutListPreferences";
 import type { ShortcutSearch } from "./shortcutSearch.logic";
 import { connectShortcut, disconnectShortcut, useShortcutConnection } from "./shortcutSession";
 
@@ -26,7 +27,11 @@ export function ShortcutPage() {
   const updateSearch = (
     patch: Partial<ShortcutSearch>,
     options: { readonly replace?: boolean } = {},
-  ) => void navigate({ search: { ...search, ...patch }, ...options });
+  ) => {
+    const next = { ...search, ...patch };
+    rememberShortcutFilters(next);
+    void navigate({ search: next, ...options });
+  };
 
   const session = connection.status === "ready" ? connection.session : null;
   const openStory = session && search.story ? { session, id: Number(search.story) } : null;

@@ -72,6 +72,25 @@ export function shortcutSearchFromUrl(raw: Record<string, unknown>): ShortcutSea
   };
 }
 
+/** The sort order and the open story are not filters. */
+export const clearedFilters = {
+  status: "open",
+  who: "all",
+  state: undefined,
+  q: undefined,
+  label: undefined,
+  owner: undefined,
+  team: undefined,
+} as const satisfies Partial<ShortcutSearch>;
+
+/** The filters in the menu that are in force. The search text shows in its own field. */
+export const countFilters = (search: ShortcutSearch): number =>
+  (search.state?.length || Number(search.status !== "open")) +
+  Number(search.who !== "all") +
+  Number(Boolean(search.owner)) +
+  Number(Boolean(search.team)) +
+  (search.label?.length ?? 0);
+
 export interface ShortcutNames {
   readonly labels: ReadonlyArray<Pick<ShortcutLabel, "id" | "name">>;
   readonly members: ReadonlyArray<Pick<ShortcutMember, "id" | "mention_name">>;

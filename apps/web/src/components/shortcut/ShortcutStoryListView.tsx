@@ -1,5 +1,5 @@
 import { msg, T, useGT, useMessages } from "gt-react";
-import { ArrowDownUpIcon, CalendarArrowDownIcon, ClockIcon, TicketIcon } from "lucide-react";
+import { ArrowDownUpIcon, CalendarArrowDownIcon, ClockIcon, TicketIcon, XIcon } from "lucide-react";
 import { Fragment } from "react";
 
 import { SavedViewsMenu } from "~/components/SavedViewsMenu";
@@ -28,7 +28,7 @@ import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
 import { ShortcutErrorNotice } from "./ShortcutErrorNotice";
 import { ShortcutFiltersMenu } from "./ShortcutFiltersMenu";
 import { SHORTCUT_SAVED_VIEWS } from "./shortcutSavedViews";
-import type { ShortcutSearch } from "./shortcutSearch.logic";
+import { clearedFilters, countFilters, type ShortcutSearch } from "./shortcutSearch.logic";
 import type { ShortcutSession } from "./shortcutSession";
 import { useShortcutStories } from "./useShortcutStories";
 
@@ -86,6 +86,12 @@ export function ShortcutStoryListView({
             />
           )}
           <ShortcutFiltersMenu search={search} names={session.names} onChange={onSearch} />
+          {typed || countFilters(search) > 0 ? (
+            <Button variant="ghost" onClick={() => onSearch(clearedFilters)}>
+              <XIcon aria-hidden className="size-4" />
+              <T>Clear filters</T>
+            </Button>
+          ) : null}
           <SavedViewsMenu
             kind={SHORTCUT_SAVED_VIEWS}
             preferences={search}

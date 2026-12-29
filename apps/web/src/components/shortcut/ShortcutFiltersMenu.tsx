@@ -34,7 +34,11 @@ import {
   type PullRequestFilterOption,
 } from "../pullRequest/PullRequestListFilters";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
-import type { ShortcutListPreferences, ShortcutSearch } from "./shortcutSearch.logic";
+import {
+  countFilters,
+  type ShortcutListPreferences,
+  type ShortcutSearch,
+} from "./shortcutSearch.logic";
 import type { ShortcutSession } from "./shortcutSession";
 
 const STATUS_OPTIONS = [
@@ -161,14 +165,7 @@ export function ShortcutFiltersMenu({
       label: state.name.trim(),
       detail: manyWorkflows ? state.workflow?.name : undefined,
     }));
-  const count = [
-    search.status !== "open" && chosenStates.length === 0,
-    ...chosenStates,
-    search.who !== "all",
-    search.owner,
-    search.team,
-    ...labels,
-  ].filter(Boolean).length;
+  const count = countFilters(search);
   const any = gt({ context: "no filter" })`Any`;
   const members = names.members.map((member) => ({
     value: member.id,
