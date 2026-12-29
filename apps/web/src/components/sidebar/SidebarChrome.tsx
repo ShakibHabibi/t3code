@@ -3,6 +3,7 @@ import {
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
   SettingsIcon,
+  TicketIcon,
   GiftIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -272,6 +273,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     closeMobileSidebar();
     void navigate({ to: "/issues", search: readIssueListPreferences() });
   };
+  const handleShortcutClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/shortcut" });
+  };
   const handleSettingsClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/settings" });
@@ -337,6 +342,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleIssuesClick}
             />
           ) : null}
+          <SidebarUtilityItem
+            icon={<TicketIcon />}
+            label={gt({ context: "product name, Shortcut issue tracker" })`Shortcut`}
+            onClick={handleShortcutClick}
+          />
           {!hiddenEntries.includes("usage") ? (
             <SidebarUtilityItem
               icon={<ChartNoAxesColumnIcon />}
